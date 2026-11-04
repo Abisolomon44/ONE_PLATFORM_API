@@ -11,6 +11,7 @@ public interface IPlanService
     Task<PaginatedResult<PlanDto>> GetPagedAsync(int pageNumber, int pageSize, string search);
     Task<PlanDto> GetByIdAsync(int planId);
     Task<IEnumerable<PlanDto>> GetActiveAsync();
+    Task<string> GetNextCodeAsync();
     Task<PlanDto> CreateAsync(CreatePlanRequest request, string? currentUser);
     Task<PlanDto> UpdateAsync(int planId, UpdatePlanRequest request, string? currentUser);
     Task<bool> DeleteAsync(int planId, string? currentUser);
@@ -59,14 +60,14 @@ public class PlanService : IPlanService
         return plans.Select(PlanMapper.ToDto);
     }
 
+    public Task<string> GetNextCodeAsync() => _repository.GetNextCodeAsync();
+
     public async Task<PlanDto> CreateAsync(CreatePlanRequest request, string? currentUser)
     {
-        if (await _repository.GetByCodeAsync(request.PlanCode) is not null)
-            throw new DomainException($"A plan with code '{request.PlanCode}' already exists.");
+        await EnsurePlanReferencesAsync(request.CountryCode, request.CurrencyCode);
 
         var plan = new Plan
         {
-            PlanCode = request.PlanCode,
             PlanName = request.PlanName,
             Description = request.Description,
             CountryCode = request.CountryCode,
@@ -92,11 +93,8 @@ public class PlanService : IPlanService
         var plan = await _repository.GetByIdAsync(planId)
             ?? throw new NotFoundException($"Plan '{planId}' was not found.");
 
-        var existing = await _repository.GetByCodeAsync(request.PlanCode);
-        if (existing is not null && existing.PlanId != planId)
-            throw new DomainException($"A plan with code '{request.PlanCode}' already exists.");
+        await EnsurePlanReferencesAsync(request.CountryCode, request.CurrencyCode);
 
-        plan.PlanCode = request.PlanCode;
         plan.PlanName = request.PlanName;
         plan.Description = request.Description;
         plan.CountryCode = request.CountryCode;
@@ -120,8 +118,27 @@ public class PlanService : IPlanService
         var plan = await _repository.GetByIdAsync(planId)
             ?? throw new NotFoundException($"Plan '{planId}' was not found.");
 
+        if (plan.IsActive)
+            throw new DomainException("Active plans cannot be deleted. Deactivate the plan first.");
+
+        var assignments = await _repository.CountActiveAssignmentsAsync(planId);
+        if (assignments > 0)
+            throw new DomainException($"Plan cannot be deleted because it is assigned to {assignments} active tenant or subscription record(s). Reassign them first.");
+
         await _repository.SoftDeleteAsync(planId, currentUser);
         await _auditService.WriteAsync("Plan", planId.ToString(), "Delete", currentUser);
         return true;
+    }
+
+    /// <summary>
+    /// Plans price in an explicit currency of an explicit country, so both codes
+    /// must exist in the active regional masters before a plan row is written.
+    /// </summary>
+    private async Task EnsurePlanReferencesAsync(string countryCode, string currencyCode)
+    {
+        if (!await _repository.CountryCodeExistsAsync(countryCode))
+            throw new DomainException($"Country '{countryCode}' does not exist in the Countries master (or is inactive).");
+        if (!await _repository.CurrencyCodeExistsAsync(currencyCode))
+            throw new DomainException($"Currency '{currencyCode}' does not exist in the Currencies master (or is inactive).");
     }
 }

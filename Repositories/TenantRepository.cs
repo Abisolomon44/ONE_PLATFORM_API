@@ -140,8 +140,19 @@ public class TenantRepository : BaseRepository, ITenantRepository
         try
         {
             const string sql = @"
-                INSERT INTO dbo.Tenants (TenantCode, TenantName, CompanyName, DatabaseName, PlanId, ContactEmail, AdminUsername, AdminPassword, Status, CreatedBy, CreatedDate, ModifiedBy, ModifiedDate)
-                VALUES (@TenantCode, @TenantName, @CompanyName, @DatabaseName, @PlanId, @ContactEmail, @AdminUsername, @AdminPassword, @Status, @CreatedBy, SYSUTCDATETIME(), @ModifiedBy, SYSUTCDATETIME());
+                IF COL_LENGTH('dbo.Tenants', 'CountryCode') IS NULL ALTER TABLE dbo.Tenants ADD CountryCode NVARCHAR(10) NULL;
+                IF COL_LENGTH('dbo.Tenants', 'StateId') IS NULL ALTER TABLE dbo.Tenants ADD StateId INT NULL;
+                IF COL_LENGTH('dbo.Tenants', 'CityId') IS NULL ALTER TABLE dbo.Tenants ADD CityId INT NULL;
+                IF COL_LENGTH('dbo.Tenants', 'PostalCode') IS NULL ALTER TABLE dbo.Tenants ADD PostalCode NVARCHAR(20) NULL;
+                IF COL_LENGTH('dbo.Tenants', 'RegionalCurrencyCode') IS NULL ALTER TABLE dbo.Tenants ADD RegionalCurrencyCode NVARCHAR(10) NULL;
+                IF COL_LENGTH('dbo.Tenants', 'LanguageCode') IS NULL ALTER TABLE dbo.Tenants ADD LanguageCode NVARCHAR(10) NULL;
+                IF COL_LENGTH('dbo.Tenants', 'TimeZoneCode') IS NULL ALTER TABLE dbo.Tenants ADD TimeZoneCode NVARCHAR(100) NULL;
+                IF COL_LENGTH('dbo.Tenants', 'DateFormat') IS NULL ALTER TABLE dbo.Tenants ADD DateFormat NVARCHAR(20) NULL;
+                IF COL_LENGTH('dbo.Tenants', 'TimeFormat') IS NULL ALTER TABLE dbo.Tenants ADD TimeFormat NVARCHAR(20) NULL;
+                IF COL_LENGTH('dbo.Tenants', 'NumberFormat') IS NULL ALTER TABLE dbo.Tenants ADD NumberFormat NVARCHAR(20) NULL;
+
+                INSERT INTO dbo.Tenants (TenantCode, TenantName, CompanyName, DatabaseName, PlanId, ContactEmail, AdminUsername, AdminPassword, CountryCode, StateId, CityId, PostalCode, RegionalCurrencyCode, LanguageCode, TimeZoneCode, DateFormat, TimeFormat, NumberFormat, Status, CreatedBy, CreatedDate, ModifiedBy, ModifiedDate)
+                VALUES (@TenantCode, @TenantName, @CompanyName, @DatabaseName, @PlanId, @ContactEmail, @AdminUsername, @AdminPassword, @CountryCode, @StateId, @CityId, @PostalCode, @RegionalCurrencyCode, @LanguageCode, @TimeZoneCode, @DateFormat, @TimeFormat, @NumberFormat, @Status, @CreatedBy, SYSUTCDATETIME(), @ModifiedBy, SYSUTCDATETIME());
                 SELECT CAST(SCOPE_IDENTITY() AS int);";
             return await Sql.QuerySingleOrDefaultAsync<int>(conn, sql, tenant, transaction);
         }
@@ -195,7 +206,19 @@ public class TenantRepository : BaseRepository, ITenantRepository
         var own = connection is null;
         try
         {
-            const string sql = "UPDATE dbo.Tenants SET IsDeleted = 1, Status = 'Suspended', ModifiedBy = @modifiedBy, ModifiedDate = SYSUTCDATETIME() WHERE TenantId = @tenantId;";
+            // Older platform databases may predate the soft-delete column. Keep
+            // tenant deletion compatible while the normal platform migration is
+            // being rolled out.
+            const string sql = @"
+                IF COL_LENGTH('dbo.Tenants', 'IsDeleted') IS NULL
+                    ALTER TABLE dbo.Tenants ADD IsDeleted bit NOT NULL CONSTRAINT DF_Tenants_IsDeleted_Delete DEFAULT (0) WITH VALUES;
+
+                UPDATE dbo.Tenants
+                SET IsDeleted = 1,
+                    Status = 'Suspended',
+                    ModifiedBy = @modifiedBy,
+                    ModifiedDate = SYSUTCDATETIME()
+                WHERE TenantId = @tenantId;";
             return await Sql.ExecuteAsync(conn, sql, new { tenantId, modifiedBy }, transaction) > 0;
         }
         finally

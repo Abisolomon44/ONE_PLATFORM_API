@@ -121,6 +121,7 @@ public class SubscriptionService : ISubscriptionService
         PlanId = s.PlanId,
         PlanCode = s.PlanCode,
         PlanName = s.PlanName,
+        PlanCurrencyCode = s.PlanCurrencyCode,
         StartDate = s.StartDate,
         EndDate = s.EndDate,
         Amount = s.Amount,

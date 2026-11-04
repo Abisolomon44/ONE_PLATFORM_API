@@ -8,8 +8,19 @@ public class DashboardStatsDto
     public int TotalSubscriptions { get; set; }
     public int ActiveSubscriptions { get; set; }
     public int ExpiringSoonCount { get; set; }
-    public decimal MonthlyRecurringRevenue { get; set; }
+    /// <summary>
+    /// Monthly recurring revenue grouped per currency. Amounts in different
+    /// currencies are intentionally NOT summed into one number.
+    /// </summary>
+    public List<MonthlyRevenueDto> MonthlyRevenueByCurrency { get; set; } = new();
     public List<RecentTenantDto> RecentTenants { get; set; } = new();
+}
+
+public class MonthlyRevenueDto
+{
+    public string CurrencyCode { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public int SubscriptionCount { get; set; }
 }
 
 public class RecentTenantDto

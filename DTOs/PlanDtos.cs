@@ -18,7 +18,6 @@ public class PlanDto
 }
 
 public record CreatePlanRequest(
-    string PlanCode,
     string PlanName,
     string? Description,
     string CountryCode,
@@ -31,7 +30,6 @@ public record CreatePlanRequest(
     bool IsActive = true);
 
 public record UpdatePlanRequest(
-    string PlanCode,
     string PlanName,
     string? Description,
     string CountryCode,

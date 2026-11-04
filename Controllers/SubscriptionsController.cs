@@ -25,6 +25,8 @@ public class SubscriptionsController : BaseController
     }
 
     [HttpGet]
+    [HttpGet("~/api/platform/subscriptions")]
+    [MigrationAuthorization("platform.subscriptions.view")]
     [ProducesResponseType(typeof(ApiResponse<PaginatedResult<SubscriptionDto>>), 200)]
     public async Task<IActionResult> GetPaged([FromQuery] int page = 1, [FromQuery] int size = 10, [FromQuery] string search = "")
     {
@@ -33,6 +35,8 @@ public class SubscriptionsController : BaseController
     }
 
     [HttpGet("tenant/{tenantId:int}")]
+    [HttpGet("~/api/platform/subscriptions/tenant/{tenantId:int}")]
+    [MigrationAuthorization("platform.subscriptions.view")]
     [ProducesResponseType(typeof(ApiResponse<IEnumerable<SubscriptionDto>>), 200)]
     public async Task<IActionResult> GetByTenant(int tenantId)
     {
@@ -41,6 +45,8 @@ public class SubscriptionsController : BaseController
     }
 
     [HttpGet("{id:int}")]
+    [HttpGet("~/api/platform/subscriptions/{id:int}")]
+    [MigrationAuthorization("platform.subscriptions.view")]
     [ProducesResponseType(typeof(ApiResponse<SubscriptionDto>), 200)]
     public async Task<IActionResult> GetById(int id)
     {
@@ -49,6 +55,8 @@ public class SubscriptionsController : BaseController
     }
 
     [HttpPost]
+    [HttpPost("~/api/platform/subscriptions")]
+    [MigrationAuthorization("platform.subscriptions.manage")]
     [ProducesResponseType(typeof(ApiResponse<SubscriptionDto>), 200)]
     public async Task<IActionResult> Create([FromBody] CreateSubscriptionRequest request)
     {
@@ -61,6 +69,7 @@ public class SubscriptionsController : BaseController
     }
 
     [HttpPut("{id:int}")]
+    [MigrationAuthorization("platform.subscriptions.manage")]
     public async Task<IActionResult> Update(int id, [FromBody] UpdateSubscriptionRequest request)
     {
         var result = await _subscriptionService.UpdateAsync(id, request, _currentUser.Username);
@@ -68,6 +77,7 @@ public class SubscriptionsController : BaseController
     }
 
     [HttpDelete("{id:int}")]
+    [MigrationAuthorization("platform.subscriptions.manage")]
     public async Task<IActionResult> Delete(int id)
     {
         await _subscriptionService.DeleteAsync(id, _currentUser.Username);

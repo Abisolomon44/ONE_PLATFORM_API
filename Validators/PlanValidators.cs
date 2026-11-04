@@ -6,8 +6,6 @@ public class CreatePlanRequestValidator : AbstractValidator<DTOs.CreatePlanReque
 {
     public CreatePlanRequestValidator()
     {
-        RuleFor(x => x.PlanCode).NotEmpty().MaximumLength(50)
-            .Matches("^[A-Za-z0-9_]+$").WithMessage("Plan code may only contain letters, digits and underscores.");
         RuleFor(x => x.PlanName).NotEmpty().MaximumLength(100);
         RuleFor(x => x.Description).MaximumLength(500);
         RuleFor(x => x.CountryCode).NotEmpty().MaximumLength(50);
@@ -24,8 +22,6 @@ public class UpdatePlanRequestValidator : AbstractValidator<DTOs.UpdatePlanReque
 {
     public UpdatePlanRequestValidator()
     {
-        RuleFor(x => x.PlanCode).NotEmpty().MaximumLength(50)
-            .Matches("^[A-Za-z0-9_]+$").WithMessage("Plan code may only contain letters, digits and underscores.");
         RuleFor(x => x.PlanName).NotEmpty().MaximumLength(100);
         RuleFor(x => x.Description).MaximumLength(500);
         RuleFor(x => x.CountryCode).NotEmpty().MaximumLength(50);

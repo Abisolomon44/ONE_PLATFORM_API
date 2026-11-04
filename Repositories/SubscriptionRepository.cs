@@ -9,6 +9,15 @@ public class SubscriptionRow : Subscription
     public string TenantName { get; set; } = string.Empty;
     public string PlanCode { get; set; } = string.Empty;
     public string PlanName { get; set; } = string.Empty;
+    public string PlanCurrencyCode { get; set; } = string.Empty;
+}
+
+/// <summary>Per-currency monthly recurring revenue row (amounts are never summed across currencies).</summary>
+public class MonthlyRevenueRow
+{
+    public string CurrencyCode { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public int SubscriptionCount { get; set; }
 }
 
 public interface ISubscriptionRepository
@@ -16,7 +25,6 @@ public interface ISubscriptionRepository
     Task<IEnumerable<SubscriptionRow>> GetPagedAsync(int pageNumber, int pageSize, string search);
     Task<int> CountAsync(string search);
     Task<int> CountActiveAsync();
-    Task<decimal> SumMonthlyAsync();
     Task<Subscription?> GetByIdAsync(int subscriptionId);
     Task<Subscription?> GetActiveByTenantIdAsync(int tenantId);
     Task<IEnumerable<Subscription>> GetByTenantIdAsync(int tenantId);
@@ -24,6 +32,7 @@ public interface ISubscriptionRepository
     Task<bool> UpdateAsync(Subscription subscription, IDbConnection? connection = null, IDbTransaction? transaction = null);
     Task<bool> SoftDeleteAsync(int subscriptionId, string? modifiedBy, IDbConnection? connection = null, IDbTransaction? transaction = null);
     Task<IEnumerable<Subscription>> GetExpiringSoonAsync(int days);
+    Task<IEnumerable<MonthlyRevenueRow>> SumMonthlyByCurrencyAsync();
 }
 
 public class SubscriptionRepository : BaseRepository, ISubscriptionRepository
@@ -33,7 +42,8 @@ public class SubscriptionRepository : BaseRepository, ISubscriptionRepository
                t.TenantCode,
                t.TenantName,
                p.PlanCode,
-               p.PlanName
+               p.PlanName,
+               p.CurrencyCode AS PlanCurrencyCode
         FROM dbo.Subscriptions s
         INNER JOIN dbo.Tenants t ON t.TenantId = s.TenantId
         INNER JOIN dbo.Plans p ON p.PlanId = s.PlanId";
@@ -75,14 +85,17 @@ public class SubscriptionRepository : BaseRepository, ISubscriptionRepository
             "SELECT COUNT(1) FROM dbo.Subscriptions WHERE IsDeleted = 0 AND Status = 'Active'");
     }
 
-    public async Task<decimal> SumMonthlyAsync()
+    public async Task<IEnumerable<MonthlyRevenueRow>> SumMonthlyByCurrencyAsync()
     {
         using var connection = OpenPlatform();
-        return await Sql.ExecuteScalarAsync<decimal>(connection,
-            @"SELECT COALESCE(SUM(p.MonthlyPrice), 0)
+        // Amounts in different currencies are grouped, never summed together.
+        return await Sql.QueryAsync<MonthlyRevenueRow>(connection,
+            @"SELECT p.CurrencyCode, SUM(p.MonthlyPrice) AS Amount, COUNT(1) AS SubscriptionCount
               FROM dbo.Subscriptions s
               INNER JOIN dbo.Plans p ON p.PlanId = s.PlanId
-              WHERE s.IsDeleted = 0 AND s.Status = 'Active'");
+              WHERE s.IsDeleted = 0 AND s.Status = 'Active'
+              GROUP BY p.CurrencyCode
+              ORDER BY p.CurrencyCode;");
     }
 
     public async Task<Subscription?> GetByIdAsync(int subscriptionId)

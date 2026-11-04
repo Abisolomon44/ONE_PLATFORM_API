@@ -28,6 +28,8 @@ public class PlansController : BaseController
     }
 
     [HttpGet]
+    [HttpGet("~/api/platform/plans")]
+    [MigrationAuthorization("platform.plans.view")]
     [ProducesResponseType(typeof(ApiResponse<PaginatedResult<PlanDto>>), 200)]
     public async Task<IActionResult> GetPaged([FromQuery] int page = 1, [FromQuery] int size = 10, [FromQuery] string search = "")
     {
@@ -36,6 +38,8 @@ public class PlansController : BaseController
     }
 
     [HttpGet("active")]
+    [HttpGet("~/api/platform/plans/active")]
+    [MigrationAuthorization("platform.plans.view")]
     [ProducesResponseType(typeof(ApiResponse<IEnumerable<PlanDto>>), 200)]
     public async Task<IActionResult> GetActive()
     {
@@ -43,7 +47,17 @@ public class PlansController : BaseController
         return Ok(ApiResponse<IEnumerable<PlanDto>>.Ok(result));
     }
 
+    [HttpGet("next-code")]
+    [HttpGet("~/api/platform/plans/next-code")]
+    [MigrationAuthorization("platform.plans.view")]
+    public async Task<IActionResult> GetNextCode()
+    {
+        return Ok(ApiResponse<string>.Ok(await _planService.GetNextCodeAsync()));
+    }
+
     [HttpGet("{id:int}")]
+    [HttpGet("~/api/platform/plans/{id:int}")]
+    [MigrationAuthorization("platform.plans.view")]
     [ProducesResponseType(typeof(ApiResponse<PlanDto>), 200)]
     public async Task<IActionResult> GetById(int id)
     {
@@ -52,6 +66,8 @@ public class PlansController : BaseController
     }
 
     [HttpPost]
+    [HttpPost("~/api/platform/plans")]
+    [MigrationAuthorization("platform.plans.manage")]
     [ProducesResponseType(typeof(ApiResponse<PlanDto>), 200)]
     public async Task<IActionResult> Create([FromBody] CreatePlanRequest request)
     {
@@ -64,6 +80,8 @@ public class PlansController : BaseController
     }
 
     [HttpPut("{id:int}")]
+    [HttpPut("~/api/platform/plans/{id:int}")]
+    [MigrationAuthorization("platform.plans.manage")]
     [ProducesResponseType(typeof(ApiResponse<PlanDto>), 200)]
     public async Task<IActionResult> Update(int id, [FromBody] UpdatePlanRequest request)
     {
@@ -76,6 +94,8 @@ public class PlansController : BaseController
     }
 
     [HttpDelete("{id:int}")]
+    [HttpDelete("~/api/platform/plans/{id:int}")]
+    [MigrationAuthorization("platform.plans.manage")]
     public async Task<IActionResult> Delete(int id)
     {
         await _planService.DeleteAsync(id, _currentUser.Username);

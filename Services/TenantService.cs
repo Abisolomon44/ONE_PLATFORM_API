@@ -20,6 +20,7 @@ public interface ITenantService
     Task<TenantDto> UpdateStatusAsync(int tenantId, string status, string? currentUser);
     Task<bool> DeleteAsync(int tenantId, string? currentUser, bool dropDatabase = false);
     Task<IEnumerable<TenantConnectionDto>> GetConnectionsAsync(int tenantId);
+    Task<TenantDto> ProvisionAsync(int tenantId, string? currentUser);
 }
 
 public class TenantService : ITenantService
@@ -93,7 +94,6 @@ public class TenantService : ITenantService
             PlanId = t.PlanId,
             ContactEmail = t.ContactEmail,
             AdminUsername = t.AdminUsername,
-            AdminPassword = t.AdminPassword,
             Status = t.Status,
             CreatedDate = t.CreatedDate
         });
@@ -103,14 +103,15 @@ public class TenantService : ITenantService
     {
         // --- Validations (must be satisfied before any database work) ---
         var databaseName = request.DatabaseName.Trim();
+        var tenantCode = request.TenantCode.Trim().ToUpperInvariant();
+        var adminUsername = request.AdminUsername.Trim().ToLowerInvariant();
 
-        if (await _tenantRepository.CodeExistsAsync(request.TenantCode))
-            throw new DomainException($"Tenant code '{request.TenantCode}' is already in use.");
+        if (await _tenantRepository.CodeExistsAsync(tenantCode))
+            throw new DomainException($"Tenant code '{tenantCode}' is already in use.");
 
         if (await _tenantRepository.DatabaseNameExistsAsync(databaseName))
             throw new DomainException($"Database name '{databaseName}' is already in use.");
 
-        var adminUsername = request.AdminUsername.Trim();
         if (await _tenantRepository.AdminUsernameExistsAsync(adminUsername))
             throw new DomainException($"Admin username '{adminUsername}' is already in use.");
 
@@ -121,7 +122,7 @@ public class TenantService : ITenantService
             ?? throw new NotFoundException($"Plan '{request.PlanId}' was not found.");
 
         var companyName = request.CompanyName.Trim();
-        var companyCode = request.TenantCode.Trim().ToUpperInvariant();
+        var companyCode = tenantCode;
         var adminEmail = string.IsNullOrWhiteSpace(request.ContactEmail)
             ? $"{adminUsername.ToLowerInvariant()}@{companyCode.ToLowerInvariant()}.com"
             : request.ContactEmail.Trim();
@@ -138,14 +139,24 @@ public class TenantService : ITenantService
 
                  var tenant = new Tenant
                  {
-                     TenantCode = request.TenantCode.Trim(),
+                     TenantCode = tenantCode,
                      TenantName = request.TenantName.Trim(),
                      CompanyName = companyName,
                      DatabaseName = databaseName,
                      PlanId = request.PlanId,
                      ContactEmail = request.ContactEmail,
                      AdminUsername = adminUsername,
-                     AdminPassword = request.AdminPassword,
+                    AdminPassword = adminPasswordHash,
+                    CountryCode = request.CountryCode?.Trim().ToUpperInvariant(),
+                    StateId = request.StateId,
+                    CityId = request.CityId,
+                    PostalCode = request.PostalCode?.Trim(),
+                    RegionalCurrencyCode = request.RegionalCurrencyCode?.Trim().ToUpperInvariant(),
+                    LanguageCode = request.LanguageCode?.Trim().ToLowerInvariant(),
+                    TimeZoneCode = request.TimeZoneCode?.Trim(),
+                    DateFormat = request.DateFormat?.Trim(),
+                    TimeFormat = request.TimeFormat?.Trim(),
+                    NumberFormat = request.NumberFormat?.Trim(),
                      Status = request.Status,
                      CreatedBy = currentUser,
                      ModifiedBy = currentUser
@@ -299,6 +310,86 @@ public class TenantService : ITenantService
         });
     }
 
+    public async Task<TenantDto> ProvisionAsync(int tenantId, string? currentUser)
+    {
+        var tenant = await _tenantRepository.GetByIdAsync(tenantId)
+            ?? throw new NotFoundException($"Tenant '{tenantId}' was not found.");
+        if (await _provisioningService.DatabaseExistsAsync(tenant.DatabaseName))
+            throw new DomainException("The tenant database already exists. Automatic reprovisioning is disabled to protect tenant data.", 409);
+        if (tenant.PlanId is null)
+            throw new DomainException("The tenant has no assigned plan.", 409);
+        var plan = await _planRepository.GetByIdAsync(tenant.PlanId.Value)
+            ?? throw new DomainException("The tenant plan was not found.", 409);
+        if (string.IsNullOrWhiteSpace(tenant.AdminPassword) || !tenant.AdminPassword.StartsWith("$2", StringComparison.Ordinal))
+            throw new DomainException("Tenant administrator credentials must be converted to a password hash before provisioning.", 409);
+
+        var attemptNumber = 1;
+        using (var platform = _factory.CreatePlatformConnection())
+        {
+            platform.Open();
+            attemptNumber = await Dapper.SqlMapper.ExecuteScalarAsync<int>(platform, @"
+                SELECT ISNULL(MAX(AttemptNumber), 0) + 1 FROM dbo.TenantProvisioningHistory WHERE TenantId = @tenantId;", new { tenantId });
+            await Dapper.SqlMapper.ExecuteAsync(platform, @"
+                INSERT dbo.TenantProvisioningHistory(TenantId, Operation, Status, StartedAt, AttemptNumber, PerformedBy)
+                VALUES(@tenantId, N'Provision', N'RUNNING', SYSUTCDATETIME(), @attemptNumber, @actor);",
+                new { tenantId, attemptNumber, actor = currentUser });
+        }
+
+        var created = false;
+        try
+        {
+            await _provisioningService.CreateDatabaseAsync(tenant.DatabaseName);
+            created = true;
+            var companyCode = tenant.TenantCode.Trim().ToUpperInvariant();
+            var companyName = string.IsNullOrWhiteSpace(tenant.CompanyName) ? tenant.TenantName : tenant.CompanyName;
+            var adminUsername = tenant.AdminUsername ?? string.Empty;
+            var companyEmail = string.IsNullOrWhiteSpace(tenant.ContactEmail)
+                ? $"{adminUsername.ToLowerInvariant()}@{companyCode.ToLowerInvariant()}.com"
+                : tenant.ContactEmail!;
+            await _provisioningService.ExecuteScriptsAsync(tenant.DatabaseName, new TenantProvisioningOptions
+            {
+                CompanyCode = companyCode,
+                CompanyName = companyName,
+                CompanyEmail = companyEmail,
+                CurrencyCode = plan.CurrencyCode,
+                AdminUsername = adminUsername,
+                AdminPasswordHash = tenant.AdminPassword!,
+                AdminFullName = "ERP Administrator"
+            });
+            var connectionString = _provisioningService.BuildConnectionString(tenant.DatabaseName);
+            await _connectionRepository.InsertAsync(new TenantConnection
+            {
+                TenantId = tenantId,
+                ServerName = _serverName,
+                DatabaseName = tenant.DatabaseName,
+                ConnectionString = connectionString,
+                IsActive = true,
+                CreatedBy = currentUser
+            });
+            using var platform = _factory.CreatePlatformConnection();
+            await Dapper.SqlMapper.ExecuteAsync(platform, @"
+                UPDATE dbo.TenantProvisioningHistory SET Status = N'SUCCESS', CompletedAt = SYSUTCDATETIME()
+                WHERE TenantId = @tenantId AND AttemptNumber = @attemptNumber AND Status = N'RUNNING';", new { tenantId, attemptNumber });
+            await _auditService.WriteAsync("Tenant", tenantId.ToString(), "Provision", currentUser, tenantId);
+            return await GetByIdAsync(tenantId);
+        }
+        catch (Exception ex)
+        {
+            if (created)
+            {
+                try { await _provisioningService.DropDatabaseAsync(tenant.DatabaseName); }
+                catch (Exception cleanupError) { _logger.LogError(cleanupError, "Could not clean up partially provisioned tenant database {DatabaseName}", tenant.DatabaseName); }
+            }
+            using var platform = _factory.CreatePlatformConnection();
+            await Dapper.SqlMapper.ExecuteAsync(platform, @"
+                UPDATE dbo.TenantProvisioningHistory SET Status = N'FAILED', CompletedAt = SYSUTCDATETIME(),
+                    ErrorCode = N'PROVISIONING_FAILED', ErrorDetails = @details
+                WHERE TenantId = @tenantId AND AttemptNumber = @attemptNumber AND Status = N'RUNNING';",
+                new { tenantId, attemptNumber, details = ex.Message.Length <= 2000 ? ex.Message : ex.Message[..2000] });
+            throw new DomainException($"Tenant provisioning failed: {ex.Message}", 500);
+        }
+    }
+
     private async Task CleanupTenantRecordsAsync(int tenantId, string? currentUser)
     {
         try
@@ -321,9 +412,18 @@ public class TenantService : ITenantService
         PlanId = t.PlanId,
         PlanName = t.PlanName,
         CurrencyCode = t.PlanCurrencyCode,
+        CountryCode = t.CountryCode,
+        StateId = t.StateId,
+        CityId = t.CityId,
+        PostalCode = t.PostalCode,
+        RegionalCurrencyCode = t.RegionalCurrencyCode,
+        LanguageCode = t.LanguageCode,
+        TimeZoneCode = t.TimeZoneCode,
+        DateFormat = t.DateFormat,
+        TimeFormat = t.TimeFormat,
+        NumberFormat = t.NumberFormat,
         ContactEmail = t.ContactEmail,
         AdminUsername = t.AdminUsername,
-        AdminPassword = t.AdminPassword,
         Status = t.Status,
         SubscriptionStatus = t.SubscriptionStatus,
         SubscriptionStart = t.SubscriptionStart,

@@ -132,7 +132,7 @@ public class TenantMigrationService : ITenantMigrationService
                             ? definition.Version <= currentVersion ? "APPLIED" : MigrationStatus.Pending
                             : scriptName.Equals("erp_full.sql", StringComparison.OrdinalIgnoreCase) ? "BASELINE"
                             : scriptName.Equals("erp_demo_data.sql", StringComparison.OrdinalIgnoreCase) || scriptName.Equals("erp_purchase_demo_seed.sql", StringComparison.OrdinalIgnoreCase) ? "DEMO DATA"
-                            : scriptName.Equals("platform_schema.sql", StringComparison.OrdinalIgnoreCase) ? "PLATFORM"
+                            : (scriptName.Equals("platform_schema.sql", StringComparison.OrdinalIgnoreCase) || scriptName.Equals("platform_common_masters.sql", StringComparison.OrdinalIgnoreCase)) ? "PLATFORM"
                             : scriptName.StartsWith("erp_migration_", StringComparison.OrdinalIgnoreCase) ? "UNREGISTERED"
                             : "SQL FILE"
                     };

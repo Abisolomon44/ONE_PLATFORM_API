@@ -1,0 +1,425 @@
+2026-10-23 21:41:10.529 +05:30 [INF] Tenant migration catalog is ready
+2026-10-23 21:41:11.979 +05:30 [INF] ONE ERP Platform API starting
+2026-10-23 21:41:12.943 +05:30 [WRN] The WebRootPath was not found: D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\wwwroot. Static files may be unavailable.
+2026-10-23 21:41:21.544 +05:30 [INF] HTTP GET /swagger/index.html responded 200 in 351.0861 ms
+2026-10-23 21:41:21.650 +05:30 [INF] HTTP GET /swagger/index.js responded 200 in 117.0520 ms
+2026-10-23 21:41:24.175 +05:30 [INF] HTTP GET /swagger/v1/swagger.json responded 200 in 811.8496 ms
+2026-10-23 21:41:41.963 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 7.8773 ms
+2026-10-23 21:41:44.459 +05:30 [INF] HTTP GET /api/platform/plans responded 401 in 2402.2173 ms
+2026-10-23 21:41:44.475 +05:30 [INF] HTTP OPTIONS /api/platform/auth/refresh responded 204 in 0.1476 ms
+2026-10-23 21:41:45.389 +05:30 [INF] HTTP POST /api/platform/auth/refresh responded 200 in 905.8318 ms
+2026-10-23 21:41:45.675 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 270.2014 ms
+2026-10-23 21:43:21.934 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.1159 ms
+2026-10-23 21:43:21.966 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.1216 ms
+2026-10-23 21:43:22.002 +05:30 [INF] HTTP OPTIONS /api/platform/subscriptions responded 204 in 5.4343 ms
+2026-10-23 21:43:22.138 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 110.5703 ms
+2026-10-23 21:43:22.327 +05:30 [INF] HTTP GET /api/platform/subscriptions responded 200 in 202.9354 ms
+2026-10-23 21:43:22.546 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 442.1144 ms
+2026-10-23 21:52:20.970 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.1372 ms
+2026-10-23 21:52:21.563 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 421.5113 ms
+2026-10-23 21:52:22.313 +05:30 [INF] HTTP OPTIONS /api/db-health/tenants responded 204 in 0.1053 ms
+2026-10-23 21:52:22.342 +05:30 [INF] HTTP OPTIONS /api/db-health/summary responded 204 in 0.1073 ms
+2026-10-23 21:52:25.912 +05:30 [INF] HTTP OPTIONS /api/platform/settings responded 204 in 0.1010 ms
+2026-10-23 21:52:25.914 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at Microsoft.Data.SqlClient.SqlCommand.<>c.<ExecuteDbDataReaderAsync>b__195_0(Task`1 result)
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8e5c2f4e-f147-4011-b1b2-3bf789a3afb9
+Error Number:207,State:1,Class:16
+2026-10-23 21:52:25.914 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at Microsoft.Data.SqlClient.SqlCommand.<>c.<ExecuteDbDataReaderAsync>b__195_0(Task`1 result)
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8b0f90fe-09a4-461d-98f2-56338f723c76
+Error Number:207,State:1,Class:16
+2026-10-23 21:52:26.182 +05:30 [INF] HTTP GET /api/db-health/summary responded 200 in 3783.9358 ms
+2026-10-23 21:52:26.232 +05:30 [INF] HTTP GET /api/db-health/tenants responded 200 in 3854.3273 ms
+2026-10-23 21:52:26.265 +05:30 [INF] HTTP GET /api/platform/settings responded 200 in 288.6399 ms
+2026-10-23 21:52:27.244 +05:30 [INF] HTTP OPTIONS /api/platform/users responded 204 in 0.1508 ms
+2026-10-23 21:52:27.244 +05:30 [INF] HTTP OPTIONS /api/platform/roles responded 204 in 0.2085 ms
+2026-10-23 21:52:27.248 +05:30 [INF] HTTP OPTIONS /api/platform/users responded 204 in 0.1724 ms
+2026-10-23 21:52:27.299 +05:30 [INF] HTTP GET /api/platform/users responded 200 in 38.1165 ms
+2026-10-23 21:52:27.315 +05:30 [INF] HTTP GET /api/platform/users responded 200 in 8.5241 ms
+2026-10-23 21:52:27.332 +05:30 [INF] HTTP GET /api/platform/roles responded 200 in 69.0427 ms
+2026-10-23 21:52:30.932 +05:30 [INF] HTTP OPTIONS /api/platform/system/health responded 204 in 0.4511 ms
+2026-10-23 21:52:31.307 +05:30 [INF] HTTP GET /api/platform/system/health responded 200 in 249.0913 ms
+2026-10-23 21:52:33.483 +05:30 [INF] HTTP OPTIONS /api/platform/system/migrations responded 204 in 0.1415 ms
+2026-10-23 21:52:33.951 +05:30 [INF] HTTP GET /api/platform/system/migrations responded 200 in 97.8281 ms
+2026-10-23 21:52:40.717 +05:30 [INF] HTTP OPTIONS /api/platform/compliance/policies responded 204 in 0.0894 ms
+2026-10-23 21:52:40.774 +05:30 [INF] HTTP GET /api/platform/compliance/policies responded 200 in 46.1350 ms
+2026-10-23 21:52:43.683 +05:30 [INF] HTTP OPTIONS /api/db-health/tenants responded 204 in 0.3187 ms
+2026-10-23 21:52:43.687 +05:30 [INF] HTTP OPTIONS /api/db-health/summary responded 204 in 0.1933 ms
+2026-10-23 21:52:44.238 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8b0f90fe-09a4-461d-98f2-56338f723c76
+Error Number:207,State:1,Class:16
+2026-10-23 21:52:44.261 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8e5c2f4e-f147-4011-b1b2-3bf789a3afb9
+Error Number:207,State:1,Class:16
+2026-10-23 21:52:44.285 +05:30 [INF] HTTP GET /api/db-health/tenants responded 200 in 555.5961 ms
+2026-10-23 21:52:44.287 +05:30 [INF] HTTP GET /api/db-health/summary responded 200 in 556.6820 ms
+2026-10-23 21:52:44.528 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0650 ms
+2026-10-23 21:52:44.581 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 37.8969 ms
+2026-10-23 21:52:48.445 +05:30 [INF] HTTP OPTIONS /api/tenants/1119/migration-status responded 204 in 0.0927 ms
+2026-10-23 21:52:48.445 +05:30 [INF] HTTP OPTIONS /api/tenants/1119/migration/history responded 204 in 0.0675 ms
+2026-10-23 21:52:48.537 +05:30 [INF] HTTP GET /api/tenants/1119/migration/history responded 200 in 73.9734 ms
+2026-10-23 21:52:48.556 +05:30 [INF] HTTP GET /api/tenants/1119/migration-status responded 200 in 102.5280 ms
+2026-10-23 21:52:52.687 +05:30 [INF] HTTP OPTIONS /api/db-health/tenants responded 204 in 0.0986 ms
+2026-10-23 21:52:52.695 +05:30 [INF] HTTP OPTIONS /api/db-health/summary responded 204 in 0.0515 ms
+2026-10-23 21:52:52.918 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8e5c2f4e-f147-4011-b1b2-3bf789a3afb9
+Error Number:207,State:1,Class:16
+2026-10-23 21:52:53.042 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8b0f90fe-09a4-461d-98f2-56338f723c76
+Error Number:207,State:1,Class:16
+2026-10-23 21:52:53.048 +05:30 [INF] HTTP GET /api/db-health/summary responded 200 in 338.1667 ms
+2026-10-23 21:52:53.052 +05:30 [INF] HTTP GET /api/db-health/tenants responded 200 in 345.5988 ms
+2026-10-23 21:52:57.331 +05:30 [INF] HTTP OPTIONS /api/platform/time-zones responded 204 in 0.0807 ms
+2026-10-23 21:52:57.336 +05:30 [INF] HTTP OPTIONS /api/platform/time-zones responded 204 in 0.0545 ms
+2026-10-23 21:52:57.362 +05:30 [INF] HTTP GET /api/platform/time-zones responded 200 in 16.6321 ms
+2026-10-23 21:52:57.362 +05:30 [INF] HTTP GET /api/platform/time-zones responded 200 in 25.3028 ms
+2026-10-23 21:53:03.168 +05:30 [INF] HTTP OPTIONS /api/platform/currencies responded 204 in 0.0651 ms
+2026-10-23 21:53:03.169 +05:30 [INF] HTTP OPTIONS /api/platform/currencies responded 204 in 0.0576 ms
+2026-10-23 21:53:03.199 +05:30 [INF] HTTP GET /api/platform/currencies responded 200 in 23.7994 ms
+2026-10-23 21:53:03.199 +05:30 [INF] HTTP GET /api/platform/currencies responded 200 in 24.0446 ms
+2026-10-23 21:53:05.125 +05:30 [INF] HTTP GET /api/platform/currencies responded 200 in 2.8437 ms
+2026-10-23 21:53:16.783 +05:30 [INF] HTTP OPTIONS /api/platform/states responded 204 in 0.0589 ms
+2026-10-23 21:53:16.785 +05:30 [INF] HTTP OPTIONS /api/platform/states responded 204 in 0.0490 ms
+2026-10-23 21:53:16.785 +05:30 [INF] HTTP OPTIONS /api/platform/countries responded 204 in 0.0489 ms
+2026-10-23 21:53:16.820 +05:30 [INF] HTTP GET /api/platform/states responded 200 in 20.8554 ms
+2026-10-23 21:53:16.825 +05:30 [INF] HTTP GET /api/platform/states responded 200 in 21.6102 ms
+2026-10-23 21:53:16.843 +05:30 [INF] HTTP GET /api/platform/countries responded 200 in 34.9678 ms
+2026-10-23 21:53:17.786 +05:30 [INF] HTTP OPTIONS /api/platform/cities responded 204 in 0.0894 ms
+2026-10-23 21:53:17.797 +05:30 [INF] HTTP OPTIONS /api/platform/cities responded 204 in 0.1113 ms
+2026-10-23 21:53:17.800 +05:30 [INF] HTTP OPTIONS /api/platform/states responded 204 in 0.0864 ms
+2026-10-23 21:53:17.918 +05:30 [INF] HTTP GET /api/platform/states responded 200 in 4.1746 ms
+2026-10-23 21:53:17.920 +05:30 [INF] HTTP GET /api/platform/cities responded 200 in 19.0425 ms
+2026-10-23 21:53:17.922 +05:30 [INF] HTTP GET /api/platform/cities responded 200 in 16.3331 ms
+2026-10-23 21:53:19.797 +05:30 [INF] HTTP OPTIONS /api/db-health/tenants responded 204 in 0.1483 ms
+2026-10-23 21:53:19.798 +05:30 [INF] HTTP OPTIONS /api/db-health/summary responded 204 in 0.0492 ms
+2026-10-23 21:53:20.034 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8b0f90fe-09a4-461d-98f2-56338f723c76
+Error Number:207,State:1,Class:16
+2026-10-23 21:53:20.172 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8e5c2f4e-f147-4011-b1b2-3bf789a3afb9
+Error Number:207,State:1,Class:16
+2026-10-23 21:53:20.207 +05:30 [INF] HTTP GET /api/db-health/tenants responded 200 in 373.6140 ms
+2026-10-23 21:53:20.213 +05:30 [INF] HTTP GET /api/db-health/summary responded 200 in 379.6917 ms
+2026-10-23 21:53:21.983 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0477 ms
+2026-10-23 21:53:22.053 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 6.1976 ms
+2026-10-23 21:53:26.970 +05:30 [INF] HTTP OPTIONS /api/platform/system/migrations/run responded 204 in 0.2686 ms
+2026-10-23 21:53:41.335 +05:30 [ERR] HTTP POST /api/platform/system/migrations/run responded 500 in 14342.2192 ms
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'IsDeleted'.
+   at Microsoft.Data.SqlClient.SqlConnection.OnError(SqlException exception, Boolean breakConnection, Action`1 wrapCloseInAction)
+   at Microsoft.Data.SqlClient.SqlInternalConnection.OnError(SqlException exception, Boolean breakConnection, Action`1 wrapCloseInAction)
+   at Microsoft.Data.SqlClient.TdsParser.ThrowExceptionAndWarning(TdsParserStateObject stateObj, SqlCommand command, Boolean callerHasConnectionLock, Boolean asyncClose)
+   at Microsoft.Data.SqlClient.TdsParser.TryRun(RunBehavior runBehavior, SqlCommand cmdHandler, SqlDataReader dataStream, BulkCopySimpleResultSet bulkCopyHandler, TdsParserStateObject stateObj, Boolean& dataReady)
+   at Microsoft.Data.SqlClient.SqlCommand.InternalEndExecuteNonQuery(IAsyncResult asyncResult, Boolean isInternal, String endMethod)
+   at Microsoft.Data.SqlClient.SqlCommand.EndExecuteNonQueryInternal(IAsyncResult asyncResult)
+   at Microsoft.Data.SqlClient.SqlCommand.EndExecuteNonQueryAsync(IAsyncResult asyncResult)
+   at Microsoft.Data.SqlClient.SqlCommand.<>c.<InternalExecuteNonQueryAsync>b__193_1(IAsyncResult asyncResult)
+   at System.Threading.Tasks.TaskFactory`1.FromAsyncCoreLogic(IAsyncResult iar, Func`2 endFunction, Action`1 endAction, Task`1 promise, Boolean requiresSynchronization)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.ExecuteImplAsync(IDbConnection cnn, CommandDefinition command, Object param) in /_/Dapper/SqlMapper.Async.cs:line 662
+   at ONEERP.Platform.API.Controllers.PlatformAdminController.RunPlatformSchemaAsync(JsonElement body) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Controllers\PlatformAdminController.cs:line 291
+   at ONEERP.Platform.API.Controllers.PlatformAdminController.RunPlatformSchemaAsync(JsonElement body) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Controllers\PlatformAdminController.cs:line 306
+   at ONEERP.Platform.API.Controllers.PlatformAdminController.RunPlatformSchemaAsync(JsonElement body) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Controllers\PlatformAdminController.cs:line 311
+   at ONEERP.Platform.API.Controllers.PlatformAdminController.Post(JsonElement body) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Controllers\PlatformAdminController.cs:line 248
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.TaskOfIActionResultExecutor.Execute(ActionContext actionContext, IActionResultTypeMapper mapper, ObjectMethodExecutor executor, Object controller, Object[] arguments)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.<InvokeActionMethodAsync>g__Awaited|12_0(ControllerActionInvoker invoker, ValueTask`1 actionResultValueTask)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.<InvokeNextActionFilterAsync>g__Awaited|10_0(ControllerActionInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Rethrow(ActionExecutedContextSealed context)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.<InvokeInnerFilterAsync>g__Awaited|13_0(ControllerActionInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeFilterPipelineAsync>g__Awaited|20_0(ResourceInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)
+   at Microsoft.AspNetCore.Authorization.AuthorizationMiddleware.Invoke(HttpContext context)
+   at Microsoft.AspNetCore.Authentication.AuthenticationMiddleware.Invoke(HttpContext context)
+   at Swashbuckle.AspNetCore.SwaggerUI.SwaggerUIMiddleware.Invoke(HttpContext httpContext)
+   at Swashbuckle.AspNetCore.Swagger.SwaggerMiddleware.Invoke(HttpContext httpContext, ISwaggerProvider swaggerProvider)
+   at Serilog.AspNetCore.RequestLoggingMiddleware.Invoke(HttpContext httpContext)
+ClientConnectionId:8d6a80ee-bafb-4a01-8763-f2e122954580
+Error Number:207,State:1,Class:16
+2026-10-23 21:53:44.160 +05:30 [ERR] Unhandled exception for POST /api/platform/system/migrations/run
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'IsDeleted'.
+   at Microsoft.Data.SqlClient.SqlConnection.OnError(SqlException exception, Boolean breakConnection, Action`1 wrapCloseInAction)
+   at Microsoft.Data.SqlClient.SqlInternalConnection.OnError(SqlException exception, Boolean breakConnection, Action`1 wrapCloseInAction)
+   at Microsoft.Data.SqlClient.TdsParser.ThrowExceptionAndWarning(TdsParserStateObject stateObj, SqlCommand command, Boolean callerHasConnectionLock, Boolean asyncClose)
+   at Microsoft.Data.SqlClient.TdsParser.TryRun(RunBehavior runBehavior, SqlCommand cmdHandler, SqlDataReader dataStream, BulkCopySimpleResultSet bulkCopyHandler, TdsParserStateObject stateObj, Boolean& dataReady)
+   at Microsoft.Data.SqlClient.SqlCommand.InternalEndExecuteNonQuery(IAsyncResult asyncResult, Boolean isInternal, String endMethod)
+   at Microsoft.Data.SqlClient.SqlCommand.EndExecuteNonQueryInternal(IAsyncResult asyncResult)
+   at Microsoft.Data.SqlClient.SqlCommand.EndExecuteNonQueryAsync(IAsyncResult asyncResult)
+   at Microsoft.Data.SqlClient.SqlCommand.<>c.<InternalExecuteNonQueryAsync>b__193_1(IAsyncResult asyncResult)
+   at System.Threading.Tasks.TaskFactory`1.FromAsyncCoreLogic(IAsyncResult iar, Func`2 endFunction, Action`1 endAction, Task`1 promise, Boolean requiresSynchronization)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.ExecuteImplAsync(IDbConnection cnn, CommandDefinition command, Object param) in /_/Dapper/SqlMapper.Async.cs:line 662
+   at ONEERP.Platform.API.Controllers.PlatformAdminController.RunPlatformSchemaAsync(JsonElement body) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Controllers\PlatformAdminController.cs:line 291
+   at ONEERP.Platform.API.Controllers.PlatformAdminController.RunPlatformSchemaAsync(JsonElement body) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Controllers\PlatformAdminController.cs:line 306
+   at ONEERP.Platform.API.Controllers.PlatformAdminController.RunPlatformSchemaAsync(JsonElement body) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Controllers\PlatformAdminController.cs:line 311
+   at ONEERP.Platform.API.Controllers.PlatformAdminController.Post(JsonElement body) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Controllers\PlatformAdminController.cs:line 248
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.TaskOfIActionResultExecutor.Execute(ActionContext actionContext, IActionResultTypeMapper mapper, ObjectMethodExecutor executor, Object controller, Object[] arguments)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.<InvokeActionMethodAsync>g__Awaited|12_0(ControllerActionInvoker invoker, ValueTask`1 actionResultValueTask)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.<InvokeNextActionFilterAsync>g__Awaited|10_0(ControllerActionInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Rethrow(ActionExecutedContextSealed context)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.Next(State& next, Scope& scope, Object& state, Boolean& isCompleted)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ControllerActionInvoker.<InvokeInnerFilterAsync>g__Awaited|13_0(ControllerActionInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeFilterPipelineAsync>g__Awaited|20_0(ResourceInvoker invoker, Task lastTask, State next, Scope scope, Object state, Boolean isCompleted)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)
+   at Microsoft.AspNetCore.Mvc.Infrastructure.ResourceInvoker.<InvokeAsync>g__Awaited|17_0(ResourceInvoker invoker, Task task, IDisposable scope)
+   at Microsoft.AspNetCore.Authorization.AuthorizationMiddleware.Invoke(HttpContext context)
+   at Microsoft.AspNetCore.Authentication.AuthenticationMiddleware.Invoke(HttpContext context)
+   at Swashbuckle.AspNetCore.SwaggerUI.SwaggerUIMiddleware.Invoke(HttpContext httpContext)
+   at Swashbuckle.AspNetCore.Swagger.SwaggerMiddleware.Invoke(HttpContext httpContext, ISwaggerProvider swaggerProvider)
+   at Serilog.AspNetCore.RequestLoggingMiddleware.Invoke(HttpContext httpContext)
+   at ONEERP.Platform.API.Middleware.GlobalExceptionMiddleware.InvokeAsync(HttpContext context) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Middleware\GlobalExceptionMiddleware.cs:line 26
+ClientConnectionId:8d6a80ee-bafb-4a01-8763-f2e122954580
+Error Number:207,State:1,Class:16
+2026-10-23 21:53:51.233 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0600 ms
+2026-10-23 21:53:51.235 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.2983 ms
+2026-10-23 21:53:51.254 +05:30 [INF] HTTP OPTIONS /api/platform/subscriptions responded 204 in 2.2039 ms
+2026-10-23 21:53:51.336 +05:30 [INF] HTTP GET /api/platform/subscriptions responded 200 in 47.7959 ms
+2026-10-23 21:53:51.384 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 103.6101 ms
+2026-10-23 21:53:51.418 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 138.6486 ms
+2026-10-23 21:53:54.184 +05:30 [INF] HTTP OPTIONS /api/db-health/tenants responded 204 in 0.0893 ms
+2026-10-23 21:53:54.184 +05:30 [INF] HTTP OPTIONS /api/db-health/summary responded 204 in 0.0155 ms
+2026-10-23 21:53:54.543 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8b0f90fe-09a4-461d-98f2-56338f723c76
+Error Number:207,State:1,Class:16
+2026-10-23 21:53:54.618 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:8e5c2f4e-f147-4011-b1b2-3bf789a3afb9
+Error Number:207,State:1,Class:16
+2026-10-23 21:53:54.629 +05:30 [INF] HTTP GET /api/db-health/summary responded 200 in 418.8138 ms
+2026-10-23 21:53:54.630 +05:30 [INF] HTTP GET /api/db-health/tenants responded 200 in 420.1592 ms
+2026-10-23 21:53:59.028 +05:30 [INF] HTTP OPTIONS /api/platform/currencies responded 204 in 0.0508 ms
+2026-10-23 21:53:59.032 +05:30 [INF] HTTP OPTIONS /api/platform/currencies responded 204 in 0.0420 ms
+2026-10-23 21:53:59.049 +05:30 [INF] HTTP GET /api/platform/currencies responded 200 in 15.9147 ms
+2026-10-23 21:53:59.050 +05:30 [INF] HTTP GET /api/platform/currencies responded 200 in 12.2724 ms
+2026-10-23 21:54:03.617 +05:30 [INF] HTTP OPTIONS /api/platform/currencies responded 204 in 0.1753 ms
+2026-10-23 21:54:03.677 +05:30 [INF] HTTP GET /api/platform/currencies responded 200 in 8.1976 ms
+2026-10-23 21:54:07.557 +05:30 [INF] HTTP OPTIONS /api/platform/users responded 204 in 0.0378 ms
+2026-10-23 21:54:07.560 +05:30 [INF] HTTP OPTIONS /api/platform/roles responded 204 in 0.0387 ms
+2026-10-23 21:54:07.562 +05:30 [INF] HTTP OPTIONS /api/platform/users responded 204 in 0.0475 ms
+2026-10-23 21:54:07.570 +05:30 [INF] HTTP GET /api/platform/users responded 200 in 3.6497 ms
+2026-10-23 21:54:07.570 +05:30 [INF] HTTP GET /api/platform/roles responded 200 in 4.3212 ms
+2026-10-23 21:54:07.570 +05:30 [INF] HTTP GET /api/platform/users responded 200 in 7.9079 ms
+2026-10-23 21:54:08.519 +05:30 [INF] HTTP OPTIONS /api/platform/settings responded 204 in 0.0343 ms
+2026-10-23 21:54:08.532 +05:30 [INF] HTTP GET /api/platform/settings responded 200 in 6.8692 ms
+2026-10-23 21:54:09.284 +05:30 [INF] HTTP GET /api/platform/settings responded 200 in 13.4854 ms
+2026-10-23 22:04:51.861 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.0498 ms
+2026-10-23 22:04:51.891 +05:30 [INF] HTTP GET /api/platform/plans responded 401 in 1.8720 ms
+2026-10-23 22:04:51.906 +05:30 [INF] HTTP OPTIONS /api/platform/auth/refresh responded 204 in 0.0404 ms
+2026-10-23 22:04:52.095 +05:30 [INF] HTTP POST /api/platform/auth/refresh responded 200 in 180.5015 ms
+2026-10-23 22:04:52.111 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 11.3138 ms
+2026-10-23 22:07:05.274 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0528 ms
+2026-10-23 22:07:05.291 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.1288 ms
+2026-10-23 22:07:05.308 +05:30 [INF] HTTP OPTIONS /api/platform/subscriptions responded 204 in 0.1096 ms
+2026-10-23 22:07:05.400 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 69.1607 ms
+2026-10-23 22:07:05.408 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 80.1256 ms
+2026-10-23 22:07:05.421 +05:30 [INF] HTTP GET /api/platform/subscriptions responded 200 in 81.8951 ms
+2026-10-23 22:07:25.657 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0532 ms
+2026-10-23 22:07:25.700 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 11.6179 ms
+2026-10-23 22:07:32.272 +05:30 [INF] HTTP OPTIONS /api/db-health/tenants responded 204 in 0.0792 ms
+2026-10-23 22:07:32.279 +05:30 [INF] HTTP OPTIONS /api/db-health/summary responded 204 in 0.0498 ms
+2026-10-23 22:07:32.822 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:d3a791b7-0dd3-420d-8e34-64172ad60ef1
+Error Number:207,State:1,Class:16
+2026-10-23 22:07:32.865 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:768582d5-6902-4ec3-b736-828d28732e48
+Error Number:207,State:1,Class:16
+2026-10-23 22:07:32.872 +05:30 [INF] HTTP GET /api/db-health/summary responded 200 in 562.7841 ms
+2026-10-23 22:07:32.875 +05:30 [INF] HTTP GET /api/db-health/tenants responded 200 in 567.0624 ms
+2026-10-23 22:07:36.596 +05:30 [INF] HTTP OPTIONS /api/platform/countries responded 204 in 0.0336 ms
+2026-10-23 22:07:36.599 +05:30 [INF] HTTP OPTIONS /api/platform/countries responded 204 in 0.0476 ms
+2026-10-23 22:07:36.609 +05:30 [INF] HTTP GET /api/platform/countries responded 200 in 7.5196 ms
+2026-10-23 22:07:36.609 +05:30 [INF] HTTP GET /api/platform/countries responded 200 in 5.0525 ms
+2026-10-23 22:07:37.685 +05:30 [INF] HTTP OPTIONS /api/platform/languages responded 204 in 0.0380 ms
+2026-10-23 22:07:37.687 +05:30 [INF] HTTP OPTIONS /api/platform/languages responded 204 in 0.0540 ms
+2026-10-23 22:07:37.704 +05:30 [INF] HTTP GET /api/platform/languages responded 200 in 15.3809 ms
+2026-10-23 22:07:37.704 +05:30 [INF] HTTP GET /api/platform/languages responded 200 in 13.4330 ms
+2026-10-23 22:07:40.289 +05:30 [INF] HTTP OPTIONS /api/platform/tenant-defaults responded 204 in 0.0327 ms
+2026-10-23 22:07:40.314 +05:30 [INF] HTTP GET /api/platform/tenant-defaults responded 200 in 21.0068 ms
+2026-10-23 22:07:42.804 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.0531 ms
+2026-10-23 22:07:42.824 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 4.4014 ms
+2026-10-23 22:07:58.209 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0499 ms
+2026-10-23 22:07:58.220 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.0433 ms
+2026-10-23 22:07:58.220 +05:30 [INF] HTTP OPTIONS /api/platform/subscriptions responded 204 in 0.0306 ms
+2026-10-23 22:07:58.259 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 27.7071 ms
+2026-10-23 22:07:58.277 +05:30 [INF] HTTP GET /api/platform/subscriptions responded 200 in 42.7016 ms
+2026-10-23 22:07:58.282 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 52.8478 ms
+2026-10-23 22:08:01.286 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 41.3557 ms
+2026-10-23 22:08:02.512 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0399 ms
+2026-10-23 22:08:02.557 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 30.3985 ms
+2026-10-23 22:08:03.905 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.0502 ms
+2026-10-23 22:08:03.925 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 3.4135 ms
+2026-10-23 22:08:05.519 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0487 ms
+2026-10-23 22:08:05.532 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 2.9030 ms
+2026-10-23 22:08:05.533 +05:30 [INF] HTTP OPTIONS /api/platform/subscriptions responded 204 in 0.4770 ms
+2026-10-23 22:08:05.574 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 35.4562 ms
+2026-10-23 22:08:05.599 +05:30 [INF] HTTP GET /api/platform/subscriptions responded 200 in 21.3279 ms
+2026-10-23 22:08:13.153 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.0471 ms
+2026-10-23 22:08:13.179 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 7.9598 ms
+2026-10-23 22:08:14.248 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0365 ms
+2026-10-23 22:08:14.258 +05:30 [INF] HTTP OPTIONS /api/platform/subscriptions responded 204 in 0.0464 ms
+2026-10-23 22:08:14.261 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 2.9902 ms
+2026-10-23 22:08:14.274 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 8.3445 ms
+2026-10-23 22:08:14.276 +05:30 [INF] HTTP GET /api/platform/subscriptions responded 200 in 6.3037 ms
+2026-10-23 22:08:15.306 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0442 ms
+2026-10-23 22:08:15.321 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 5.7558 ms
+2026-10-23 22:08:16.358 +05:30 [INF] HTTP OPTIONS /api/db-health/tenants responded 204 in 0.0457 ms
+2026-10-23 22:08:16.361 +05:30 [INF] HTTP OPTIONS /api/db-health/summary responded 204 in 0.0417 ms
+2026-10-23 22:08:16.796 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:768582d5-6902-4ec3-b736-828d28732e48
+Error Number:207,State:1,Class:16
+2026-10-23 22:08:16.797 +05:30 [WRN] Health check failed for tenant 1119 database JIOMART
+Microsoft.Data.SqlClient.SqlException (0x80131904): Invalid column name 'CompanyId'.
+   at System.Threading.Tasks.ContinuationResultTaskFromResultTask`2.InnerInvoke()
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunInternal(ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at Dapper.SqlMapper.QueryRowAsync[T](IDbConnection cnn, Row row, Type effectiveType, CommandDefinition command) in /_/Dapper/SqlMapper.Async.cs:line 489
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 205
+   at ONEERP.Platform.API.Services.TenantDatabaseHealthService.GetAllHealthAsync(CancellationToken ct) in D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\Services\TenantDatabaseHealthService.cs:line 238
+ClientConnectionId:d3a791b7-0dd3-420d-8e34-64172ad60ef1
+Error Number:207,State:1,Class:16
+2026-10-23 22:08:16.803 +05:30 [INF] HTTP GET /api/db-health/tenants responded 200 in 431.1854 ms
+2026-10-23 22:08:16.806 +05:30 [INF] HTTP GET /api/db-health/summary responded 200 in 431.6760 ms
+2026-10-23 22:12:56.370 +05:30 [INF] HTTP OPTIONS /api/platform/tenants responded 204 in 0.0652 ms
+2026-10-23 22:12:56.410 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.0616 ms
+2026-10-23 22:12:56.411 +05:30 [INF] HTTP OPTIONS /api/platform/subscriptions responded 204 in 0.0407 ms
+2026-10-23 22:12:56.600 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 166.2466 ms
+2026-10-23 22:12:56.603 +05:30 [INF] HTTP GET /api/platform/tenants responded 200 in 180.5475 ms
+2026-10-23 22:12:56.617 +05:30 [INF] HTTP GET /api/platform/subscriptions responded 200 in 178.7585 ms
+2026-10-23 22:12:57.235 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 3.3920 ms
+2026-10-23 23:15:36.476 +05:30 [INF] HTTP OPTIONS /api/platform/plans responded 204 in 0.0586 ms
+2026-10-23 23:15:36.488 +05:30 [INF] HTTP GET /api/platform/plans responded 401 in 4.7814 ms
+2026-10-23 23:15:36.645 +05:30 [INF] HTTP OPTIONS /api/platform/auth/refresh responded 204 in 0.0490 ms
+2026-10-23 23:15:36.895 +05:30 [INF] HTTP POST /api/platform/auth/refresh responded 200 in 229.6059 ms
+2026-10-23 23:15:36.923 +05:30 [INF] HTTP GET /api/platform/plans responded 200 in 17.4045 ms

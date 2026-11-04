@@ -36,7 +36,8 @@ public sealed class TenantSqlFileExecutionService(
         var fileName = Path.GetFileName(scriptName ?? string.Empty).Trim();
         if (!string.Equals(fileName, scriptName?.Trim(), StringComparison.Ordinal)
             || !scripts.ListAvailableScripts().Contains(fileName, StringComparer.OrdinalIgnoreCase)
-            || fileName.Equals("platform_schema.sql", StringComparison.OrdinalIgnoreCase))
+            || fileName.Equals("platform_schema.sql", StringComparison.OrdinalIgnoreCase)
+            || fileName.Equals("platform_common_masters.sql", StringComparison.OrdinalIgnoreCase))
             throw new DomainException("Select an available tenant SQL file. Platform schema SQL cannot run against a tenant.", 400);
 
         var resolved = await resolver.ResolveAsync(tenantId, ct);

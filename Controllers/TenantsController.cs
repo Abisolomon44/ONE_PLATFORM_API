@@ -28,6 +28,8 @@ public class TenantsController : BaseController
     }
 
     [HttpGet]
+    [HttpGet("~/api/platform/tenants")]
+    [MigrationAuthorization("platform.tenants.view")]
     [ProducesResponseType(typeof(ApiResponse<PaginatedResult<TenantDto>>), 200)]
     public async Task<IActionResult> GetPaged([FromQuery] int page = 1, [FromQuery] int size = 10, [FromQuery] string search = "")
     {
@@ -36,6 +38,8 @@ public class TenantsController : BaseController
     }
 
     [HttpGet("active")]
+    [HttpGet("~/api/platform/tenants/active")]
+    [MigrationAuthorization("platform.tenants.view")]
     [ProducesResponseType(typeof(ApiResponse<IEnumerable<TenantDto>>), 200)]
     public async Task<IActionResult> GetActive()
     {
@@ -44,6 +48,8 @@ public class TenantsController : BaseController
     }
 
     [HttpGet("{id:int}")]
+    [HttpGet("~/api/platform/tenants/{id:int}")]
+    [MigrationAuthorization("platform.tenants.view")]
     [ProducesResponseType(typeof(ApiResponse<TenantDto>), 200)]
     public async Task<IActionResult> GetById(int id)
     {
@@ -52,6 +58,8 @@ public class TenantsController : BaseController
     }
 
     [HttpGet("{id:int}/connections")]
+    [HttpGet("~/api/platform/tenants/{id:int}/connections")]
+    [MigrationAuthorization("platform.tenants.view")]
     [ProducesResponseType(typeof(ApiResponse<IEnumerable<TenantConnectionDto>>), 200)]
     public async Task<IActionResult> GetConnections(int id)
     {
@@ -60,6 +68,8 @@ public class TenantsController : BaseController
     }
 
     [HttpPost]
+    [HttpPost("~/api/platform/tenants")]
+    [MigrationAuthorization("platform.tenants.manage")]
     [ProducesResponseType(typeof(ApiResponse<TenantDto>), 200)]
     public async Task<IActionResult> Create([FromBody] CreateTenantRequest request)
     {
@@ -72,6 +82,8 @@ public class TenantsController : BaseController
     }
 
     [HttpPut("{id:int}")]
+    [HttpPut("~/api/platform/tenants/{id:int}")]
+    [MigrationAuthorization("platform.tenants.manage")]
     [ProducesResponseType(typeof(ApiResponse<TenantDto>), 200)]
     public async Task<IActionResult> Update(int id, [FromBody] UpdateTenantRequest request)
     {
@@ -84,6 +96,8 @@ public class TenantsController : BaseController
     }
 
     [HttpPut("{id:int}/status")]
+    [HttpPut("~/api/platform/tenants/{id:int}/status")]
+    [MigrationAuthorization("platform.tenants.manage")]
     [ProducesResponseType(typeof(ApiResponse<TenantDto>), 200)]
     public async Task<IActionResult> UpdateStatus(int id, [FromBody] UpdateStatusRequest request)
     {
@@ -93,6 +107,10 @@ public class TenantsController : BaseController
     }
 
     [HttpDelete("{id:int}")]
+    [HttpDelete("~/api/platform/tenants/{id:int}")]
+    [HttpPost("{id:int}/delete")]
+    [HttpPost("~/api/platform/tenants/{id:int}/delete")]
+    [MigrationAuthorization("platform.tenants.manage")]
     public async Task<IActionResult> Delete(int id, [FromQuery] bool dropDatabase = false)
     {
         await _tenantService.DeleteAsync(id, _currentUser.Username, dropDatabase);

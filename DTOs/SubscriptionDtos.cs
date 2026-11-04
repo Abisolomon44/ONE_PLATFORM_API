@@ -9,6 +9,8 @@ public class SubscriptionDto
     public int PlanId { get; set; }
     public string PlanCode { get; set; } = string.Empty;
     public string PlanName { get; set; } = string.Empty;
+    /// <summary>Currency of the plan at subscription time (display only; amounts are never converted).</summary>
+    public string PlanCurrencyCode { get; set; } = string.Empty;
     public DateTime StartDate { get; set; }
     public DateTime EndDate { get; set; }
     public decimal Amount { get; set; }

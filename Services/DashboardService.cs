@@ -32,7 +32,7 @@ public class DashboardService : IDashboardService
         var totalPlans = await _planRepository.CountActiveAsync();
         var totalSubscriptions = await _subscriptionRepository.CountAsync(string.Empty);
         var activeSubscriptions = await _subscriptionRepository.CountActiveAsync();
-        var monthlyRevenue = await _subscriptionRepository.SumMonthlyAsync();
+        var monthlyRevenue = await _subscriptionRepository.SumMonthlyByCurrencyAsync();
         var expiringSoon = await _subscriptionRepository.GetExpiringSoonAsync(30);
         var recentTenants = await _tenantRepository.GetPagedAsync(1, 5, string.Empty);
 
@@ -44,7 +44,12 @@ public class DashboardService : IDashboardService
             TotalSubscriptions = totalSubscriptions,
             ActiveSubscriptions = activeSubscriptions,
             ExpiringSoonCount = expiringSoon.Count(),
-            MonthlyRecurringRevenue = monthlyRevenue,
+            MonthlyRevenueByCurrency = monthlyRevenue.Select(m => new MonthlyRevenueDto
+            {
+                CurrencyCode = m.CurrencyCode,
+                Amount = m.Amount,
+                SubscriptionCount = m.SubscriptionCount
+            }).ToList(),
             RecentTenants = recentTenants.Select(t => new RecentTenantDto
             {
                 TenantId = t.TenantId,

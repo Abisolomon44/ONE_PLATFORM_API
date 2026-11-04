@@ -12,7 +12,7 @@ public class CreateTenantRequestValidator : AbstractValidator<DTOs.CreateTenantR
         RuleFor(x => x.CompanyName).NotEmpty().MaximumLength(200);
         RuleFor(x => x.ContactEmail).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.ContactEmail));
         RuleFor(x => x.TenantCode).NotEmpty().MaximumLength(50)
-            .Matches("^[A-Za-z0-9_]+$").WithMessage("Tenant code may only contain letters, digits and underscores.");
+            .Matches("^[A-Za-z0-9_-]+$").WithMessage("Tenant code may only contain letters, digits, underscores and hyphens.");
         RuleFor(x => x.DatabaseName).NotEmpty().MaximumLength(128)
             .Matches("^[A-Za-z0-9_]+$").WithMessage("Database name may only contain letters, digits and underscores.")
             .Must(name => !ReservedDatabases.Contains(name.ToLowerInvariant()))
@@ -21,7 +21,11 @@ public class CreateTenantRequestValidator : AbstractValidator<DTOs.CreateTenantR
         RuleFor(x => x.AdminUsername).NotEmpty().MaximumLength(100)
             .Matches("^[A-Za-z0-9_]+$").WithMessage("Admin username may only contain letters, digits and underscores.");
         RuleFor(x => x.AdminPassword).NotEmpty().MinimumLength(8).MaximumLength(128)
-            .WithMessage("Admin password must be at least 8 characters.");
+            .Must(password => password is not null && password.Any(char.IsUpper)).WithMessage("Admin password must contain an uppercase letter.")
+            .Must(password => password is not null && password.Any(char.IsLower)).WithMessage("Admin password must contain a lowercase letter.")
+            .Must(password => password is not null && password.Any(char.IsDigit)).WithMessage("Admin password must contain a number.")
+            .Must(password => password is not null && password.Any(ch => !char.IsLetterOrDigit(ch) && !char.IsWhiteSpace(ch))).WithMessage("Admin password must contain a special character.")
+            .Must(password => password is null || !password.Any(char.IsWhiteSpace)).WithMessage("Admin password cannot contain spaces.");
         RuleFor(x => x.SubscriptionEnd).GreaterThan(x => x.SubscriptionStart)
             .WithMessage("Subscription end date must be after the start date.");
         RuleFor(x => x.SubscriptionEnd).GreaterThan(DateTime.UtcNow)

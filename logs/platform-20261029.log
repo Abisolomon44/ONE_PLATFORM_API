@@ -1,0 +1,14 @@
+2026-10-29 00:16:35.562 +05:30 [INF] HTTP GET /swagger/v1/swagger.json responded 200 in 501.5677 ms
+2026-10-29 08:36:54.773 +05:30 [INF] Tenant migration catalog is ready
+2026-10-29 08:36:55.495 +05:30 [INF] ONE ERP Platform API starting
+2026-10-29 08:36:55.813 +05:30 [WRN] The WebRootPath was not found: D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\wwwroot. Static files may be unavailable.
+2026-10-29 08:36:57.744 +05:30 [INF] HTTP GET /swagger/index.html responded 200 in 193.1300 ms
+2026-10-29 08:36:57.744 +05:30 [INF] HTTP GET /swagger/index.js responded 200 in 2.7729 ms
+2026-10-29 08:36:58.645 +05:30 [INF] HTTP GET /swagger/v1/swagger.json responded 200 in 718.8842 ms
+2026-10-29 20:15:49.282 +05:30 [INF] HTTP GET /swagger/v1/swagger.json responded 200 in 367.0052 ms
+2026-10-29 20:16:12.393 +05:30 [INF] HTTP GET /api/platform/roles responded 401 in 1911.5792 ms
+2026-10-29 20:16:46.910 +05:30 [INF] HTTP GET /api/platform/tenant-defaults responded 401 in 16.4971 ms
+2026-10-29 20:20:48.212 +05:30 [INF] HTTP GET /api/auth/me responded 401 in 3.6035 ms
+2026-10-29 20:22:05.258 +05:30 [INF] HTTP GET /swagger/v1/swagger.json responded 200 in 245.6281 ms
+2026-10-29 20:22:05.489 +05:30 [INF] HTTP GET /favicon.ico responded 404 in 0.8695 ms
+2026-10-29 20:22:15.734 +05:30 [INF] HTTP GET /api/auth/me responded 401 in 1.0125 ms

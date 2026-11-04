@@ -8,6 +8,7 @@ using ONEERP.Shared.Models;
 namespace ONEERP.Platform.API.Controllers;
 
 [Route("api/auth")]
+[Route("api/platform/auth")]
 public class AuthController : BaseController
 {
     private readonly IPlatformAuthService _authService;
@@ -56,5 +57,19 @@ public class AuthController : BaseController
     {
         await _authService.LogoutAsync(request.RefreshToken);
         return Ok(ApiResponse.Ok("Logged out successfully"));
+    }
+
+    [HttpGet("me")]
+    [Authorize]
+    public IActionResult Me([FromServices] ICurrentUser currentUser)
+    {
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            PlatformUserId = currentUser.UserId,
+            Username = currentUser.Username,
+            FullName = currentUser.DisplayName,
+            Role = currentUser.Role,
+            Permissions = currentUser.Permissions
+        }));
     }
 }
