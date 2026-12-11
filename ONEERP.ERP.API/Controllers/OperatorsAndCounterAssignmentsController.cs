@@ -159,7 +159,7 @@ public class CounterAssignmentsController : BaseController
     }
 
     [HttpGet("my-assignments")]
-    [Permission(Permissions.CounterAssignmentsView)]
+    [Permission(Permissions.CounterAssignmentsView, Permissions.SalesPOSView, Permissions.SalesManage)]
     [ProducesResponseType(typeof(ApiResponse<IEnumerable<CounterOperatorAssignmentDto>>), 200)]
     public async Task<IActionResult> GetMyAssignments()
     {
@@ -168,7 +168,7 @@ public class CounterAssignmentsController : BaseController
     }
 
     [HttpGet("by-counter/{counterId:int}")]
-    [Permission(Permissions.CounterAssignmentsView)]
+    [Permission(Permissions.CounterAssignmentsView, Permissions.POSSessionView)]
     [ProducesResponseType(typeof(ApiResponse<IEnumerable<CounterOperatorAssignmentDto>>), 200)]
     public async Task<IActionResult> GetOperatorsByCounter(int counterId)
     {

@@ -40,6 +40,7 @@ public class DashboardService : IDashboardService
         var permissions = await _roleRepository.GetPermissionsForUserAsync(_currentUser.UserId);
 
         var totalUsers = await _userRepository.CountAsync(string.Empty);
+        var totalCompanies = await _companyRepository.CountAsync(string.Empty);
         var rolesList = await _roleRepository.GetAllAsync();
         var recentUsers = await _userRepository.GetPagedAsync(1, 5, string.Empty);
 
@@ -101,6 +102,9 @@ public class DashboardService : IDashboardService
             PlanName = tenant.PlanName,
             SubscriptionEnd = tenant.SubscriptionEnd,
             TotalUsers = totalUsers,
+            MaxUsers = tenant.MaxUsers,
+            TotalCompanies = totalCompanies,
+            MaxCompanies = tenant.MaxCompanies,
             ActiveUsers = await _userRepository.CountByStatusAsync(EntityStatus.Active),
             TotalRoles = rolesList.Count(),
             RecentUsers = recentUsers.Select(u => new RecentUserDto

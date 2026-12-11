@@ -1,4 +1,6 @@
+using System.Data;
 using ONEERP.ERP.API.Models;
+using ONEERP.Shared.Exceptions;
 
 namespace ONEERP.ERP.API.Repositories;
 
@@ -7,7 +9,7 @@ public interface ISalesReturnRepository
     Task<(List<SalesReturn> Items, int TotalCount)> GetPagedAsync(long companyId, int pageNumber, int pageSize, string search);
     Task<SalesReturn?> GetByIdAsync(long id);
     Task<string> GetNextReturnNoAsync(long companyId);
-    Task<long> InsertAsync(SalesReturn entity);
+    Task<long> InsertAsync(SalesReturn entity, IDbConnection connection, IDbTransaction transaction);
     Task<bool> UpdateAsync(SalesReturn entity);
     Task<bool> CancelAsync(long id, long userId, string reason);
     Task<string?> GetStatusCodeAsync(long id);
@@ -62,10 +64,8 @@ public class SalesReturnRepository : TenantRepositoryBase, ISalesReturnRepositor
         return $"SRT-{DateTime.UtcNow:yyyy}-{(count + 1):D5}";
     }
 
-    public async Task<long> InsertAsync(SalesReturn entity)
+    public async Task<long> InsertAsync(SalesReturn entity, IDbConnection connection, IDbTransaction tx)
     {
-        using var connection = OpenTenant();
-        using var tx = connection.BeginTransaction();
         try
         {
             const string sqlH = @"
@@ -110,21 +110,22 @@ public class SalesReturnRepository : TenantRepositoryBase, ISalesReturnRepositor
                         @CGSTAmount, @SGSTAmount, @IGSTAmount, @CESSAmount, @LineTotal
                     );
                     SELECT CAST(SCOPE_IDENTITY() AS bigint);";
-                await Sql.QuerySingleOrDefaultAsync<long>(connection, sqlI, item, tx);
+                item.SalesReturnItemId = await Sql.QuerySingleOrDefaultAsync<long>(connection, sqlI, item, tx);
 
                 // Sales return: goods come back into the warehouse → stock IN.
                 const string stockTx = @"
                     INSERT INTO dbo.StockTransaction
                     (
                         CompanyId, BranchId, WarehouseId, ProductId, UnitId, TransactionType, ReferenceType,
-                        ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID
+                        ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID,
+                        SourceLineId, PostingPurpose, PostingGeneration, PostingLeg
                     )
                     VALUES
                     (
                         @CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitID, 'IN', 'SALES_RETURN',
                         @ReferenceId, @QuantityIn, 0, @Rate,
                         (SELECT ISNULL(Quantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND WarehouseId=@WarehouseId AND ProductId=@ProductId AND UnitId=@UnitID),
-                        @TransactionDate, @Remarks, @CreatedByUserID
+                        @TransactionDate, @Remarks, @CreatedByUserID, @SourceLineId, 'POSTED', 1, 1
                     );";
                 await Sql.ExecuteAsync(connection, stockTx, new
                 {
@@ -134,6 +135,7 @@ public class SalesReturnRepository : TenantRepositoryBase, ISalesReturnRepositor
                     item.ProductId,
                     item.UnitID,
                     ReferenceId = id,
+                    SourceLineId = item.SalesReturnItemId,
                     QuantityIn = item.ReturnQuantity,
                     Rate = item.Rate,
                     TransactionDate = entity.ReturnDate,
@@ -158,7 +160,6 @@ public class SalesReturnRepository : TenantRepositoryBase, ISalesReturnRepositor
                 }, tx);
             }
 
-            tx.Commit();
             return id;
         }
         catch
@@ -278,52 +279,74 @@ public class SalesReturnRepository : TenantRepositoryBase, ISalesReturnRepositor
         try
         {
             var header = await Sql.QuerySingleOrDefaultAsync<SalesReturn>(
-                connection, "SELECT * FROM dbo.SalesReturn WHERE SalesReturnId = @id", new { id }, tx);
+                connection, "SELECT * FROM dbo.SalesReturn WITH (UPDLOCK, HOLDLOCK) WHERE SalesReturnId = @id", new { id }, tx);
             if (header == null) return false;
-            var items = (await Sql.QueryAsync<SalesReturnItem>(connection,
-                "SELECT * FROM dbo.SalesReturnItem WHERE SalesReturnId = @id", new { id }, tx)).ToList();
+            var currentStatus = await Sql.QuerySingleOrDefaultAsync<string>(connection,
+                @"SELECT s.Code FROM dbo.SalesReturn r LEFT JOIN dbo.[Status] s ON s.StatusId=r.StatusID WHERE r.SalesReturnId=@id", new { id }, tx);
+            if (string.Equals(currentStatus, "CANCELLED", StringComparison.OrdinalIgnoreCase))
+                throw new DomainException("Sales return is already cancelled.");
+            var paymentCount = await Sql.QuerySingleOrDefaultAsync<int>(connection,
+                "SELECT COUNT(*) FROM dbo.PaymentAllocation WHERE ReferenceType='SALES_RETURN' AND ReferenceId=@id", new { id }, tx);
+            if (paymentCount > 0)
+                throw new DomainException("Reverse or reconcile refund payments before cancelling this sales return.");
+            var movements = (await Sql.QueryAsync<StockTransaction>(connection,
+                @"SELECT st.* FROM dbo.StockTransaction st WITH (UPDLOCK, HOLDLOCK)
+                  WHERE st.ReferenceType='SALES_RETURN' AND st.ReferenceId=@id AND st.TransactionType='IN'
+                    AND NOT EXISTS (SELECT 1 FROM dbo.StockTransaction rev WHERE rev.ReversalOfStockTransactionId=st.StockTransactionId)
+                  ORDER BY st.StockTransactionId", new { id }, tx)).ToList();
+            if (movements.Count == 0)
+                throw new DomainException("Sales return has no unreversed stock posting to cancel.");
 
             // Cancelling a return sends the goods back out of the warehouse.
-            foreach (var item in items)
+            foreach (var movement in movements)
             {
+                var delta = movement.QuantityOut - movement.QuantityIn;
+                await Sql.ExecuteAsync(connection,
+                    @"UPDATE dbo.Stock SET Quantity = Quantity + @delta, AvailableQuantity = AvailableQuantity + @delta,
+                      UpdatedAt = SYSUTCDATETIME()
+                      WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND WarehouseId=@WarehouseId
+                        AND ProductId=@ProductId AND UnitId=@UnitId",
+                    new
+                    {
+                        movement.CompanyId, movement.BranchId, movement.WarehouseId,
+                        movement.ProductId, movement.UnitId, delta
+                    }, tx);
                 await Sql.ExecuteAsync(connection,
                     @"INSERT INTO dbo.StockTransaction
                       (CompanyId, BranchId, WarehouseId, ProductId, UnitId, TransactionType, ReferenceType,
-                       ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID)
-                      VALUES (@CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitID, 'OUT', 'SALES_RETURN_CANCEL',
-                       @ReferenceId, 0, @QuantityOut, @Rate,
-                       (SELECT ISNULL(Quantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId
-                         AND WarehouseId=@WarehouseId AND ProductId=@ProductId AND UnitId=@UnitID),
-                       SYSUTCDATETIME(), @Remarks, @userId)",
+                       ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID,
+                       SourceLineId, PostingPurpose, PostingGeneration, PostingLeg, ReversalOfStockTransactionId)
+                      VALUES (@CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitId, 'OUT', 'SALES_RETURN_CANCEL',
+                       @ReferenceId, @QuantityIn, @QuantityOut, @Rate,
+                       (SELECT ISNULL(AvailableQuantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId
+                         AND WarehouseId=@WarehouseId AND ProductId=@ProductId AND UnitId=@UnitId),
+                       SYSUTCDATETIME(), @Remarks, @userId, @SourceLineId, @PostingPurpose, @PostingGeneration, @PostingLeg, @OriginalId)",
                     new
                     {
-                        header.CompanyId,
-                        header.BranchId,
-                        header.WarehouseId,
-                        item.ProductId,
-                        item.UnitID,
+                        movement.CompanyId, movement.BranchId, movement.WarehouseId, movement.ProductId, movement.UnitId,
                         ReferenceId = id,
-                        QuantityOut = item.ReturnQuantity,
-                        Rate = item.Rate,
-                        Remarks = $"Sales Return cancel {header.ReturnNumber}",
-                        userId
+                        QuantityIn = movement.QuantityOut,
+                        QuantityOut = movement.QuantityIn,
+                        movement.Rate,
+                        Remarks = $"Sales Return cancel {header.ReturnNumber}", userId,
+                        movement.SourceLineId,
+                        PostingPurpose = movement.SourceLineId is null ? null : "REVERSAL",
+                        PostingGeneration = movement.SourceLineId is null ? (int?)null : movement.PostingGeneration ?? 1,
+                        PostingLeg = movement.SourceLineId is null ? (int?)null : movement.PostingLeg ?? 1,
+                        OriginalId = movement.StockTransactionId
                     }, tx);
-
-                await Sql.ExecuteAsync(connection,
-                    @"UPDATE dbo.Stock SET Quantity = Quantity - @qty, AvailableQuantity = AvailableQuantity - @qty,
-                      UpdatedAt = SYSUTCDATETIME()
-                      WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND WarehouseId=@WarehouseId
-                        AND ProductId=@ProductId AND UnitId=@UnitID",
-                    new { header.CompanyId, header.BranchId, header.WarehouseId, item.ProductId, item.UnitID, qty = item.ReturnQuantity }, tx);
             }
 
-            await Sql.ExecuteAsync(connection,
+            var cancelledId = await Sql.QuerySingleOrDefaultAsync<long>(connection,
+                "SELECT ISNULL(StatusId,0) FROM dbo.[Status] WHERE Code='CANCELLED'", null, tx);
+            var changed = await Sql.ExecuteAsync(connection,
                 @"UPDATE dbo.SalesReturn
-                  SET StatusID = (SELECT StatusId FROM dbo.[Status] WHERE Code = 'CANCELLED'),
+                  SET StatusID = @cancelledId,
                       CancelledByUserID = @userId, CancelledAt = SYSUTCDATETIME(), CancellationReason = @reason,
                       UpdatedByUserID = @userId, UpdatedAt = SYSUTCDATETIME()
-                  WHERE SalesReturnId = @id",
-                new { id, userId, reason }, tx);
+                  WHERE SalesReturnId = @id AND StatusID = @currentStatusId",
+                new { id, userId, reason, cancelledId, currentStatusId = header.StatusID }, tx);
+            if (changed != 1) throw new DomainException("Sales return is no longer in a cancellable state.");
 
             tx.Commit();
             return true;

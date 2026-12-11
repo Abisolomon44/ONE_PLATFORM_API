@@ -10,6 +10,8 @@ public class Company
     public string? Abbreviation { get; set; }
     public int BusinessTypeId { get; set; }
     public int IndustryTypeId { get; set; }
+    public int? BusinessCategoryId { get; set; }
+    public int? CountryId { get; set; }
     public int? GSTRegistrationTypeId { get; set; }
     public string? GSTNumber { get; set; }
     public string? PANNumber { get; set; }
@@ -21,6 +23,7 @@ public class Company
     public int TimeZoneId { get; set; }
     public bool IsActive { get; set; } = true;
     public bool IsBlocked { get; set; } = false;
+    public bool IsSetupCompleted { get; set; } = false;
     public bool IsDeleted { get; set; } = false;
     public DateTime? LastLoginDate { get; set; }
     public int CreatedBy { get; set; }
@@ -35,6 +38,7 @@ public class Company
     public string? Phone { get; set; }
     public string? Mobile { get; set; }
     public string? LogoUrl { get; set; }
+    public byte[]? LogoData { get; set; }
     public int? DefaultFinancialYearId { get; set; }
     public bool MultiBranchEnabled { get; set; } = true;
     public bool MultiWarehouseEnabled { get; set; } = true;
@@ -42,11 +46,15 @@ public class Company
     public string? DateFormat { get; set; }
     public string? TimeFormat { get; set; }
     public string? NumberFormat { get; set; }
+    public string? FirstDayOfWeek { get; set; }
     public int? DefaultWarehouseId { get; set; }
     public string? Theme { get; set; }
     public string? PrimaryColor { get; set; }
     public string? SecondaryColor { get; set; }
     public string? Remarks { get; set; }
+
+    /// <summary>SQL Server rowversion token for optimistic concurrency (migration ERP-007).</summary>
+    public byte[]? ConcurrencyVersion { get; set; }
 }
 
 public class User
@@ -66,6 +74,8 @@ public class User
     public string? ModifiedBy { get; set; }
     public DateTime ModifiedDate { get; set; }
     public bool IsDeleted { get; set; }
+    /// <summary>SQL Server rowversion token for optimistic concurrency.</summary>
+    public byte[]? ConcurrencyVersion { get; set; }
 }
 
 public class Role
@@ -122,6 +132,13 @@ public class RefreshToken
     public DateTime? RevokedDate { get; set; }
 }
 
+/// <summary>
+/// Persisted audit event. Column mapping is intentional and backwards
+/// compatible with the original dbo.AuditLogs shape:
+/// EntityName = entity type, Action = action code, PerformedBy = actor
+/// username snapshot, PerformedDate = occurred-at (UTC), OldValues/NewValues =
+/// before/after JSON. The remaining properties were added by migration 011.
+/// </summary>
 public class AuditLog
 {
     public long AuditLogId { get; set; }
@@ -133,6 +150,41 @@ public class AuditLog
     public string? OldValues { get; set; }
     public string? NewValues { get; set; }
     public string? IpAddress { get; set; }
+
+    public int? TenantId { get; set; }
+    public int? CompanyId { get; set; }
+    public int? BranchId { get; set; }
+    public int? ActorUserId { get; set; }
+    public string? ActorDisplayName { get; set; }
+    public string? EventType { get; set; }
+    public string? ModuleCode { get; set; }
+    public string Outcome { get; set; } = AuditOutcomes.Success;
+    public string? Reason { get; set; }
+    public string? RequestId { get; set; }
+    public string? CorrelationId { get; set; }
+    public string Source { get; set; } = AuditSources.Api;
+    public string? ErrorCode { get; set; }
+    public string? Metadata { get; set; }
+}
+
+/// <summary>Outcome values accepted by CK_AuditLogs_Outcome.</summary>
+public static class AuditOutcomes
+{
+    public const string Success = "Success";
+    public const string Failure = "Failure";
+
+    public static readonly string[] All = { Success, Failure };
+}
+
+/// <summary>Source values accepted by CK_AuditLogs_Source.</summary>
+public static class AuditSources
+{
+    public const string Ui = "UI";
+    public const string Api = "API";
+    public const string Job = "Job";
+    public const string Integration = "Integration";
+
+    public static readonly string[] All = { Ui, Api, Job, Integration };
 }
 
 public class BusinessType
@@ -152,6 +204,23 @@ public class BusinessType
 public class IndustryType
 {
     public int IndustryTypeId { get; set; }
+    public int? BusinessTypeId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; }
+    public string? CreatedBy { get; set; }
+    public DateTime CreatedDate { get; set; }
+    public string? ModifiedBy { get; set; }
+    public DateTime ModifiedDate { get; set; }
+    public bool IsDeleted { get; set; }
+}
+
+public class BusinessCategory
+{
+    public int BusinessCategoryId { get; set; }
+    public int? BusinessTypeId { get; set; }
+    public int? IndustryTypeId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public int SortOrder { get; set; }

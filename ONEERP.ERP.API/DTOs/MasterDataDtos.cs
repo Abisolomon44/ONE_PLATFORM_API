@@ -90,13 +90,29 @@ public class BusinessPartnerDto
 
 /* ---------------- IndustryTypes ---------------- */
 
-public record CreateIndustryTypeRequest(string Name, string? Description, int SortOrder = 1);
+public record CreateIndustryTypeRequest(string Name, string? Description, int SortOrder = 1, int? BusinessTypeId = null);
 
-public record UpdateIndustryTypeRequest(string Name, string? Description, int SortOrder, bool IsActive);
+public record UpdateIndustryTypeRequest(string Name, string? Description, int SortOrder, bool IsActive, int? BusinessTypeId = null);
 
 public class IndustryTypeDto
 {
     public int IndustryTypeId { get; set; }
+    public int? BusinessTypeId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; }
+}
+
+public record CreateBusinessCategoryRequest(string Name, string? Description, int SortOrder = 1, int? BusinessTypeId = null, int? IndustryTypeId = null);
+public record UpdateBusinessCategoryRequest(string Name, string? Description, int SortOrder, bool IsActive, int? BusinessTypeId = null, int? IndustryTypeId = null);
+public record UpdateBusinessCategoryStatusRequest(bool IsActive);
+
+public class BusinessCategoryDto
+{
+    public int BusinessCategoryId { get; set; }
+    public int? BusinessTypeId { get; set; }
+    public int? IndustryTypeId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public int SortOrder { get; set; }

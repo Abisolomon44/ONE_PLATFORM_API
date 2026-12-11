@@ -1,5 +1,6 @@
 using ONEERP.ERP.API.Data;
 using ONEERP.ERP.API.DTOs;
+using ONEERP.ERP.API.Data;
 using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.Repositories;
 using ONEERP.Shared.Exceptions;
@@ -26,6 +27,7 @@ public class UserService : IUserService
     private readonly IAuditService _auditService;
     private readonly IPlatformDbConnectionFactory _platformFactory;
     private readonly ISqlHelper _sql;
+    private readonly ITenantConnectionResolver _tenantResolver;
 
     public UserService(
         IUserRepository userRepository,
@@ -33,7 +35,8 @@ public class UserService : IUserService
         TenantAccessor accessor,
         IAuditService auditService,
         IPlatformDbConnectionFactory platformFactory,
-        ISqlHelper sql)
+        ISqlHelper sql,
+        ITenantConnectionResolver tenantResolver)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
@@ -41,6 +44,7 @@ public class UserService : IUserService
         _auditService = auditService;
         _platformFactory = platformFactory;
         _sql = sql;
+        _tenantResolver = tenantResolver;
     }
 
     public async Task<PaginatedResult<UserWithRolesDto>> GetPagedAsync(int pageNumber, int pageSize, string search)
@@ -72,7 +76,8 @@ public class UserService : IUserService
                 LastLoginDate = u.LastLoginDate,
                 CreatedDate = u.CreatedDate,
                 RoleIds = grouped.TryGetValue(u.UserId, out var assignments1) ? assignments1.Select(a => a.RoleId).ToList() : new List<int>(),
-                RoleNames = grouped.TryGetValue(u.UserId, out var assignments2) ? assignments2.Select(a => a.RoleName).ToList() : new List<string>()
+                RoleNames = grouped.TryGetValue(u.UserId, out var assignments2) ? assignments2.Select(a => a.RoleName).ToList() : new List<string>(),
+                ConcurrencyVersion = u.ConcurrencyVersion
             }).ToList(),
             TotalCount = total,
             PageNumber = normalizedPage,
@@ -100,19 +105,36 @@ public class UserService : IUserService
             LastLoginDate = user.LastLoginDate,
             CreatedDate = user.CreatedDate,
             RoleIds = roles.Select(r => r.RoleId).ToList(),
-            RoleNames = roles.Select(r => r.Name).ToList()
+            RoleNames = roles.Select(r => r.Name).ToList(),
+            ConcurrencyVersion = user.ConcurrencyVersion
         };
     }
 
     public async Task<UserDto> CreateAsync(CreateUserRequest request, int companyId, string currentUser)
     {
+        var tenant = await _tenantResolver.ResolveTenantAsync(_accessor.TenantCode
+            ?? throw new DomainException("Tenant context was not resolved."));
+        if (tenant.MaxUsers > 0 && await _userRepository.CountAsync(string.Empty) >= tenant.MaxUsers)
+            throw new DomainException($"User limit reached for this tenant ({tenant.MaxUsers}).", 400);
+
         var username = request.Username.Trim();
+
+        var administratorRole = await _roleRepository.GetByCodeAsync("Administrator");
+        if (administratorRole is not null && request.RoleIds.Contains(administratorRole.RoleId)
+            && await _roleRepository.CountUsersByRoleAsync(administratorRole.RoleId) > 0)
+            throw new DomainException("This tenant already has an Administrator. Only one Administrator is allowed.", 400);
+
+        var superAdminRole = await _roleRepository.GetByCodeAsync("SuperAdmin");
+        if (superAdminRole is not null && request.RoleIds.Contains(superAdminRole.RoleId)
+            && await _roleRepository.CountUsersByRoleAsync(superAdminRole.RoleId) > 0)
+            throw new DomainException("This tenant already has a Super Admin. Only the tenant owner can hold the Super Admin role.", 400);
 
         if (await _userRepository.UsernameInUseAsync(username))
             throw new DomainException($"Username '{username}' is already in use.");
 
-        if (await _userRepository.EmailInUseAsync(request.Email.Trim()))
-            throw new DomainException($"Email '{request.Email}' is already in use.");
+        var email = request.Email?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(email) && await _userRepository.EmailInUseAsync(email))
+            throw new DomainException($"Email '{email}' is already in use.");
 
         var passwordErrors = PasswordPolicy.Validate(request.Password);
         if (passwordErrors.Count > 0)
@@ -123,7 +145,7 @@ public class UserService : IUserService
             CompanyId = companyId,
             Username = username,
             FullName = request.FullName.Trim(),
-            Email = request.Email.Trim(),
+            Email = email,
             Mobile = request.Mobile,
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
             Status = request.Status,
@@ -170,21 +192,41 @@ public class UserService : IUserService
         if (user.IsSuperAdmin && request.Status != ONEERP.Shared.Constants.EntityStatus.Active)
             throw new DomainException("A super admin cannot be deactivated.");
 
-        var existingByEmail = await _userRepository.GetByEmailAsync(request.Email.Trim());
-        if (existingByEmail is not null && existingByEmail.UserId != userId)
-            throw new DomainException($"Email '{request.Email}' is already in use by another user.");
+        var email = request.Email?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            var existingByEmail = await _userRepository.GetByEmailAsync(email);
+            if (existingByEmail is not null && existingByEmail.UserId != userId)
+                throw new DomainException($"Email '{email}' is already in use by another user.");
+        }
 
         user.FullName = request.FullName.Trim();
-        user.Email = request.Email.Trim();
+        user.Email = email;
         user.Mobile = request.Mobile;
         user.Status = request.Status;
         user.ModifiedBy = currentUser;
+        user.ConcurrencyVersion = request.ConcurrencyVersion;
+
+        var administratorRole = await _roleRepository.GetByCodeAsync("Administrator");
+        var existingRoleIds = await _roleRepository.GetRoleIdsForUserAsync(userId);
+        if (administratorRole is not null && request.RoleIds.Contains(administratorRole.RoleId)
+            && !existingRoleIds.Contains(administratorRole.RoleId)
+            && await _roleRepository.CountUsersByRoleAsync(administratorRole.RoleId) > 0)
+            throw new DomainException("This tenant already has an Administrator. Only one Administrator is allowed.", 400);
+
+        var superAdminRole = await _roleRepository.GetByCodeAsync("SuperAdmin");
+        if (superAdminRole is not null && request.RoleIds.Contains(superAdminRole.RoleId)
+            && !existingRoleIds.Contains(superAdminRole.RoleId)
+            && await _roleRepository.CountUsersByRoleAsync(superAdminRole.RoleId) > 0)
+            throw new DomainException("This tenant already has a Super Admin. Only the tenant owner can hold the Super Admin role.", 400);
 
         using (var connection = _accessor.OpenTenantConnection())
         {
             using var transaction = connection.BeginTransaction();
 
-            await _userRepository.UpdateAsync(user, connection, transaction);
+            var updated = await _userRepository.UpdateAsync(user, connection, transaction);
+            if (!updated)
+                throw new DomainException("This user was changed by another user. Reload it and re-apply your changes.", 409);
             await _userRepository.RemoveRolesAsync(userId, connection, transaction);
             await _userRepository.AssignRolesAsync(userId, request.RoleIds, currentUser, connection, transaction);
 
@@ -192,7 +234,8 @@ public class UserService : IUserService
         }
 
         await _auditService.WriteAsync("User", userId.ToString(), "Update", currentUser);
-        return ToDto(user, request.RoleIds);
+        var refreshed = await _userRepository.GetByIdAsync(userId) ?? user;
+        return ToDto(refreshed, request.RoleIds);
     }
 
     public async Task ResetPasswordAsync(int userId, string newPassword, string currentUser)
@@ -234,6 +277,7 @@ public class UserService : IUserService
         Mobile = u.Mobile,
         Status = u.Status,
         IsSuperAdmin = u.IsSuperAdmin,
-        Roles = new List<string>()
+        Roles = new List<string>(),
+        // UserDto is used by create/login responses; the row token is returned by UserWithRolesDto for editing.
     };
 }

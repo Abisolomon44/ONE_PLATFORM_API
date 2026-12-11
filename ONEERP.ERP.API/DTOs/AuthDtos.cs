@@ -1,10 +1,18 @@
 namespace ONEERP.ERP.API.DTOs;
 
-public record LoginRequest(string Username, string Password);
+public record LoginRequest(string Username, string Password, string? TenantCode = null);
 
-public record RefreshTokenRequest(string Username, string RefreshToken);
+public record RefreshTokenRequest(string Username, string RefreshToken, int? CompanyId = null, string? TenantCode = null);
+
+public record SwitchCompanyRequest(int CompanyId);
+
+public record CompanyChoiceDto(int Id, string CompanyCode, string CompanyName, string? BusinessCategory);
 
 public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+
+public record ForgotPasswordRequest(string Username, string NewPassword);
+
+
 
 public class CompanyDto
 {
@@ -16,6 +24,8 @@ public class CompanyDto
     public string? Abbreviation { get; set; }
     public int BusinessTypeId { get; set; }
     public int IndustryTypeId { get; set; }
+    public int? BusinessCategoryId { get; set; }
+    public int? CountryId { get; set; }
     public int? GSTRegistrationTypeId { get; set; }
     public string? GSTNumber { get; set; }
     public string? PANNumber { get; set; }
@@ -27,6 +37,7 @@ public class CompanyDto
     public int TimeZoneId { get; set; }
     public bool IsActive { get; set; }
     public bool IsBlocked { get; set; }
+    public bool IsSetupCompleted { get; set; }
     public DateTime? LastLoginDate { get; set; }
     public int CreatedBy { get; set; }
     public DateTime CreatedDate { get; set; }
@@ -40,6 +51,7 @@ public class CompanyDto
     public string? Phone { get; set; }
     public string? Mobile { get; set; }
     public string? LogoUrl { get; set; }
+    public byte[]? LogoData { get; set; }
     public int? DefaultFinancialYearId { get; set; }
     public bool MultiBranchEnabled { get; set; } = true;
     public bool MultiWarehouseEnabled { get; set; } = true;
@@ -47,11 +59,15 @@ public class CompanyDto
     public string? DateFormat { get; set; }
     public string? TimeFormat { get; set; }
     public string? NumberFormat { get; set; }
+    public string? FirstDayOfWeek { get; set; }
     public int? DefaultWarehouseId { get; set; }
     public string? Theme { get; set; }
     public string? PrimaryColor { get; set; }
     public string? SecondaryColor { get; set; }
     public string? Remarks { get; set; }
+
+    /// <summary>Rowversion token for optimistic concurrency (returned by GET/PUT; required on update for conflict detection).</summary>
+    public byte[]? ConcurrencyVersion { get; set; }
 }
 
 public class UserDto

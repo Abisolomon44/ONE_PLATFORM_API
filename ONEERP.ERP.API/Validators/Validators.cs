@@ -1,6 +1,29 @@
+using ONEERP.ERP.API.Services;
+using System.Text.RegularExpressions;
 using FluentValidation;
 
 namespace ONEERP.ERP.API.Validators;
+
+/// <summary>
+/// Standard Indian statutory format regexes (format-level checks only — they do NOT assert
+/// legal validity or active registration status):
+///  GSTIN: 2 digits + 10 alphanumerics (PAN enclosed) + 1 alphanumeric entity number + 'Z' + 1 alphanumeric checksum.
+///  PAN:   5 letters + 4 digits + 1 letter (AAAAA9999A).
+///  TAN:   4 letters + 5 digits + 1 letter (AAAA99999A).
+///  CIN:   21 characters (L/U + 5 digits + 2 letters + 4 digits + 3 letters + 6 digits).
+/// </summary>
+internal static class CompanyStatutoryRegexes
+{
+    public static readonly Regex Gstin = new(@"^[0-9]{2}[A-Z0-9]{10}[0-9A-Z]Z[0-9A-Z]$", RegexOptions.Compiled);
+    public static readonly Regex Pan = new(@"^[A-Z]{5}[0-9]{4}[A-Z]$", RegexOptions.Compiled);
+    public static readonly Regex Tan = new(@"^[A-Z]{4}[0-9]{5}[A-Z]$", RegexOptions.Compiled);
+    public static readonly Regex Cin = new(@"^[LU][0-9]{5}[A-Z]{2}[0-9]{4}[A-Z]{3}[0-9]{6}$", RegexOptions.Compiled);
+}
+
+internal static class CompanyValidatorHelpers
+{
+    public static bool HasValue(string? s) => !string.IsNullOrWhiteSpace(s);
+}
 
 public class LoginRequestValidator : AbstractValidator<DTOs.LoginRequest>
 {
@@ -8,6 +31,8 @@ public class LoginRequestValidator : AbstractValidator<DTOs.LoginRequest>
     {
         RuleFor(x => x.Username).NotEmpty();
         RuleFor(x => x.Password).NotEmpty();
+        RuleFor(x => x.TenantCode).NotEmpty().MaximumLength(50)
+            .When(x => string.Equals(x.Username?.Trim(), "oneerp", StringComparison.OrdinalIgnoreCase));
     }
 }
 
@@ -17,6 +42,8 @@ public class RefreshTokenRequestValidator : AbstractValidator<DTOs.RefreshTokenR
     {
         RuleFor(x => x.Username).NotEmpty();
         RuleFor(x => x.RefreshToken).NotEmpty();
+        RuleFor(x => x.TenantCode).NotEmpty().MaximumLength(50)
+            .When(x => string.Equals(x.Username?.Trim(), "oneerp", StringComparison.OrdinalIgnoreCase));
     }
 }
 
@@ -26,7 +53,7 @@ public class CreateUserRequestValidator : AbstractValidator<DTOs.CreateUserReque
     {
         RuleFor(x => x.Username).NotEmpty().MaximumLength(100);
         RuleFor(x => x.FullName).NotEmpty().MaximumLength(200);
-        RuleFor(x => x.Email).NotEmpty().EmailAddress();
+        RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email));
         RuleFor(x => x.Mobile).MaximumLength(50);
         RuleFor(x => x.Password).NotEmpty();
         RuleFor(x => x.Status).Must(s => s is "Active" or "Inactive").WithMessage("Status must be Active or Inactive.");
@@ -38,7 +65,7 @@ public class UpdateUserRequestValidator : AbstractValidator<DTOs.UpdateUserReque
     public UpdateUserRequestValidator()
     {
         RuleFor(x => x.FullName).NotEmpty().MaximumLength(200);
-        RuleFor(x => x.Email).NotEmpty().EmailAddress();
+        RuleFor(x => x.Email).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.Email));
         RuleFor(x => x.Mobile).MaximumLength(50);
         RuleFor(x => x.Status).Must(s => s is "Active" or "Inactive").WithMessage("Status must be Active or Inactive.");
     }
@@ -82,10 +109,30 @@ public class UpdateCompanyRequestValidator : AbstractValidator<DTOs.UpdateCompan
         RuleFor(x => x.Abbreviation).MaximumLength(20);
         RuleFor(x => x.BusinessTypeId).GreaterThan(0);
         RuleFor(x => x.IndustryTypeId).GreaterThan(0);
-        RuleFor(x => x.GSTNumber).MaximumLength(20);
-        RuleFor(x => x.PANNumber).MaximumLength(20);
-        RuleFor(x => x.TANNumber).MaximumLength(20);
-        RuleFor(x => x.CINNumber).MaximumLength(30);
+
+        // ---- Statutory format validation (mirrors create; format only) ----
+        When(x => CompanyValidatorHelpers.HasValue(x.GSTNumber), () =>
+        {
+            RuleFor(x => x.GSTNumber!).MaximumLength(20)
+                .Matches(CompanyStatutoryRegexes.Gstin).WithMessage("GSTIN must be a valid 15-character GST number (e.g. 22AAAAA0000A1Z5).");
+        });
+        When(x => CompanyValidatorHelpers.HasValue(x.PANNumber), () =>
+        {
+            RuleFor(x => x.PANNumber!).MaximumLength(20)
+                .Matches(CompanyStatutoryRegexes.Pan).WithMessage("PAN must be in the format AAAAA9999A.");
+        });
+        When(x => CompanyValidatorHelpers.HasValue(x.TANNumber), () =>
+        {
+            RuleFor(x => x.TANNumber!).MaximumLength(20)
+                .Matches(CompanyStatutoryRegexes.Tan).WithMessage("TAN must be in the format AAAA99999A.");
+        });
+        When(x => CompanyValidatorHelpers.HasValue(x.CINNumber), () =>
+        {
+            RuleFor(x => x.CINNumber!).MaximumLength(30)
+                .Matches(CompanyStatutoryRegexes.Cin).WithMessage("CIN must follow the standard 21-character corporate identity format.");
+        });
+        RuleFor(x => x.GSTNumber).NotEmpty().When(x => x.GSTRegistrationTypeId.HasValue && x.GSTRegistrationTypeId.Value > 0)
+            .WithMessage("GST Number is required when a GST registration type is selected.");
         RuleFor(x => x.RegistrationNumber).MaximumLength(100);
         RuleFor(x => x.CurrencyId).GreaterThan(0);
         RuleFor(x => x.LanguageId).GreaterThan(0);
@@ -94,7 +141,9 @@ public class UpdateCompanyRequestValidator : AbstractValidator<DTOs.UpdateCompan
         RuleFor(x => x.Email).MaximumLength(150).EmailAddress().When(x => !string.IsNullOrEmpty(x.Email));
         RuleFor(x => x.Phone).MaximumLength(30);
         RuleFor(x => x.Mobile).MaximumLength(30);
-        RuleFor(x => x.LogoUrl).MaximumLength(500);
+        RuleFor(x => x.LogoUrl).MaximumLength(2_000_000);
+        RuleFor(x => x.LogoData).Must(data => data is null || data.Length <= 512_000)
+            .WithMessage("Company logo must be 500 KB or smaller.");
         RuleFor(x => x.DefaultFinancialYearId).GreaterThan(0).When(x => x.DefaultFinancialYearId.HasValue);
         RuleFor(x => x.DateFormat).MaximumLength(20);
         RuleFor(x => x.TimeFormat).MaximumLength(20);
@@ -110,18 +159,57 @@ public class CreateCompanyRequestValidator : AbstractValidator<DTOs.CreateCompan
 {
     public CreateCompanyRequestValidator()
     {
-        RuleFor(x => x.CompanyCode).NotEmpty().MaximumLength(20)
-            .Matches("^[A-Za-z0-9_-]+$").WithMessage("Company code may only contain letters, digits, hyphens and underscores.");
+        // CompanyCode is optional at request level: the service generates the next code when omitted.
+        // When supplied it must still conform and be non-empty after trim.
+        RuleFor(x => x.CompanyCode).MaximumLength(20)
+            .Matches("^[A-Za-z0-9_-]+$").When(x => !string.IsNullOrWhiteSpace(x.CompanyCode))
+            .WithMessage("Company code may only contain letters, digits, hyphens and underscores.");
         RuleFor(x => x.CompanyName).NotEmpty().MaximumLength(200);
         RuleFor(x => x.EntityId).GreaterThan(0).When(x => x.EntityId.HasValue);
+        RuleFor(x => x.Entity).NotNull().When(x => !x.EntityId.HasValue).WithMessage("One Billing Address is required.");
+        RuleFor(x => x.Entity!.Addresses).NotNull()
+            .Must(addresses => addresses is { Count: 1 })
+            .WithMessage("Exactly one Billing Address is required.")
+            .When(x => x.Entity is not null);
+        RuleForEach(x => x.Entity!.Addresses).ChildRules(address =>
+        {
+            address.RuleFor(a => a.AddressTypeId).NotNull().GreaterThan(0).WithMessage("Billing Address type is required.");
+            address.RuleFor(a => a.AddressLine1).NotEmpty().WithMessage("Billing Address Line 1 is required.");
+            address.RuleFor(a => a.CityId).NotNull().GreaterThan(0).WithMessage("Billing Address city is required.");
+            address.RuleFor(a => a.StateId).NotNull().GreaterThan(0).WithMessage("Billing Address state is required.");
+            address.RuleFor(a => a.CountryId).NotNull().GreaterThan(0).WithMessage("Billing Address country is required.");
+            address.RuleFor(a => a.PostalCode).NotEmpty().WithMessage("Billing Address postal code is required.");
+        }).When(x => x.Entity?.Addresses is not null);
         RuleFor(x => x.ShortName).MaximumLength(100);
         RuleFor(x => x.Abbreviation).MaximumLength(20);
         RuleFor(x => x.BusinessTypeId).GreaterThan(0);
         RuleFor(x => x.IndustryTypeId).GreaterThan(0);
-        RuleFor(x => x.GSTNumber).MaximumLength(20);
-        RuleFor(x => x.PANNumber).MaximumLength(20);
-        RuleFor(x => x.TANNumber).MaximumLength(20);
-        RuleFor(x => x.CINNumber).MaximumLength(30);
+
+        // ---- Statutory format validation (format only; does NOT assert legal validity) ----
+        When(x => CompanyValidatorHelpers.HasValue(x.GSTNumber), () =>
+        {
+            RuleFor(x => x.GSTNumber!).MaximumLength(20)
+                .Matches(CompanyStatutoryRegexes.Gstin).WithMessage("GSTIN must be a valid 15-character GST number (e.g. 22AAAAA0000A1Z5).");
+        });
+        When(x => CompanyValidatorHelpers.HasValue(x.PANNumber), () =>
+        {
+            RuleFor(x => x.PANNumber!).MaximumLength(20)
+                .Matches(CompanyStatutoryRegexes.Pan).WithMessage("PAN must be in the format AAAAA9999A.");
+        });
+        When(x => CompanyValidatorHelpers.HasValue(x.TANNumber), () =>
+        {
+            RuleFor(x => x.TANNumber!).MaximumLength(20)
+                .Matches(CompanyStatutoryRegexes.Tan).WithMessage("TAN must be in the format AAAA99999A.");
+        });
+        When(x => CompanyValidatorHelpers.HasValue(x.CINNumber), () =>
+        {
+            RuleFor(x => x.CINNumber!).MaximumLength(30)
+                .Matches(CompanyStatutoryRegexes.Cin).WithMessage("CIN must follow the standard 21-character corporate identity format.");
+        });
+        // Conditional rule: a supplied GST registration type means a GSTIN must also be provided.
+        RuleFor(x => x.GSTNumber).NotEmpty().When(x => x.GSTRegistrationTypeId.HasValue && x.GSTRegistrationTypeId.Value > 0)
+            .WithMessage("GST Number is required when a GST registration type is selected.");
+
         RuleFor(x => x.RegistrationNumber).MaximumLength(100);
         RuleFor(x => x.CurrencyId).GreaterThan(0);
         RuleFor(x => x.LanguageId).GreaterThan(0);
@@ -130,7 +218,9 @@ public class CreateCompanyRequestValidator : AbstractValidator<DTOs.CreateCompan
         RuleFor(x => x.Email).MaximumLength(150).EmailAddress().When(x => !string.IsNullOrEmpty(x.Email));
         RuleFor(x => x.Phone).MaximumLength(30);
         RuleFor(x => x.Mobile).MaximumLength(30);
-        RuleFor(x => x.LogoUrl).MaximumLength(500);
+        RuleFor(x => x.LogoUrl).MaximumLength(2_000_000);
+        RuleFor(x => x.LogoData).Must(data => data is null || data.Length <= 512_000)
+            .WithMessage("Company logo must be 500 KB or smaller.");
         RuleFor(x => x.DefaultFinancialYearId).GreaterThan(0).When(x => x.DefaultFinancialYearId.HasValue);
         RuleFor(x => x.DateFormat).MaximumLength(20);
         RuleFor(x => x.TimeFormat).MaximumLength(20);
@@ -151,13 +241,37 @@ public class ChangePasswordRequestValidator : AbstractValidator<DTOs.ChangePassw
     }
 }
 
+public class ForgotPasswordRequestValidator : AbstractValidator<DTOs.ForgotPasswordRequest>
+{
+    private static readonly Regex UsernameRegex = new(@"^[A-Za-z0-9]+$", RegexOptions.Compiled);
+
+    public ForgotPasswordRequestValidator()
+    {
+        RuleFor(x => x.Username).NotEmpty().WithMessage("Username is required.")
+            .Matches(UsernameRegex).WithMessage("Username must contain only letters and numbers.");
+        RuleFor(x => x.NewPassword).NotEmpty().WithMessage("New password is required.")
+            .MinimumLength(8).WithMessage("Password must be at least 8 characters.");
+    }
+}
+
+
 public class UpdateSettingsRequestValidator : AbstractValidator<DTOs.UpdateSettingsRequest>
 {
     public UpdateSettingsRequestValidator()
     {
         RuleFor(x => x.Settings).NotNull().WithMessage("Settings payload is required.");
         RuleFor(x => x.Settings).Must(d => d.Count > 0).When(x => x.Settings is not null)
-            .WithMessage("At least one setting must be provided.");
+            .WithMessage("At least one setting must be provided.");        RuleFor(x => x.Settings).Must(d => d.Keys.All(SettingsPolicy.IsSupported)).When(x => x.Settings is not null)
+            .WithMessage("Payload contains an unsupported setting key.");
+        RuleFor(x => x.Settings).Custom((settings, context) =>
+        {
+            if (settings is null) return;
+            foreach (var entry in settings)
+            {
+                var error = SettingsPolicy.Validate(entry.Key, entry.Value);
+                if (error is not null) context.AddFailure($"Settings[{entry.Key}]", error);
+            }
+        });
     }
 }
 
@@ -167,6 +281,26 @@ public class CreateBusinessTypeRequestValidator : AbstractValidator<DTOs.CreateB
     {
         RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
         RuleFor(x => x.Description).MaximumLength(250);
+        RuleFor(x => x.SortOrder).GreaterThanOrEqualTo(0);
+    }
+}
+
+public class CreateBusinessCategoryRequestValidator : AbstractValidator<DTOs.CreateBusinessCategoryRequest>
+{
+    public CreateBusinessCategoryRequestValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(150);
+        RuleFor(x => x.Description).MaximumLength(500);
+        RuleFor(x => x.SortOrder).GreaterThanOrEqualTo(0);
+    }
+}
+
+public class UpdateBusinessCategoryRequestValidator : AbstractValidator<DTOs.UpdateBusinessCategoryRequest>
+{
+    public UpdateBusinessCategoryRequestValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(150);
+        RuleFor(x => x.Description).MaximumLength(500);
         RuleFor(x => x.SortOrder).GreaterThanOrEqualTo(0);
     }
 }
@@ -728,3 +862,5 @@ public class UpdatePermissionActionRequestValidator : AbstractValidator<DTOs.Upd
         RuleFor(x => x.SortOrder).GreaterThanOrEqualTo(0);
     }
 }
+
+

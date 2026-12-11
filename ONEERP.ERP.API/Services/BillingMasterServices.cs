@@ -286,6 +286,7 @@ public interface IBarcodeService
 {
     Task<PaginatedResult<BarcodeDto>> GetPagedAsync(long companyId, int pageNumber, int pageSize, string search);
     Task<BarcodeDto> GetByIdAsync(long id);
+    Task<BarcodeDto?> LookupAsync(long companyId, string value);
     Task<IEnumerable<BarcodeDto>> GetAllAsync(long companyId, bool includeInactive = false);
     Task<BarcodeDto> CreateAsync(long companyId, CreateBarcodeRequest request);
     Task<BarcodeDto> UpdateAsync(long id, long companyId, UpdateBarcodeRequest request);
@@ -331,6 +332,15 @@ public class BarcodeService : IBarcodeService
         return dto;
     }
 
+    public async Task<BarcodeDto?> LookupAsync(long companyId, string value)
+    {
+        var entity = await _repository.LookupAsync(companyId, value.Trim());
+        if (entity is null) return null;
+        var dto = ToDto(entity);
+        await EnrichAsync(companyId, new List<BarcodeDto> { dto });
+        return dto;
+    }
+
     public async Task<IEnumerable<BarcodeDto>> GetAllAsync(long companyId, bool includeInactive = false)
     {
         var items = await _repository.GetAllAsync(companyId, includeInactive);
@@ -344,14 +354,19 @@ public class BarcodeService : IBarcodeService
         var value = request.Barcode.Trim();
         if (await _repository.ValueInUseAsync(companyId, value))
             throw new DomainException($"Barcode '{value}' is already in use.");
+        if (request.ProductVariantId.HasValue && !await _repository.VariantBelongsAsync(companyId, request.ProductId, request.ProductVariantId.Value))
+            throw new DomainException("Variant does not belong to the selected product.");
+        if (request.IsPrimary) await _repository.ClearPrimaryAsync(companyId, request.ProductId, request.UnitId);
 
         var entity = new Barcode
         {
             CompanyId = companyId,
             ProductId = request.ProductId,
+            ProductVariantId = request.ProductVariantId,
             UnitId = request.UnitId,
             BarcodeValue = value,
             BarcodeType = request.BarcodeType?.Trim(),
+            BarcodeSource = request.BarcodeSource?.Trim(),
             IsPrimary = request.IsPrimary,
             IsActive = true,
             CreatedBy = _currentUser.UserId,
@@ -375,12 +390,17 @@ public class BarcodeService : IBarcodeService
             throw new DomainException($"Barcode '{value}' is already in use.");
 
         entity.ProductId = request.ProductId;
+        entity.ProductVariantId = request.ProductVariantId;
         entity.UnitId = request.UnitId;
         entity.BarcodeValue = value;
         entity.BarcodeType = request.BarcodeType?.Trim();
+        entity.BarcodeSource = request.BarcodeSource?.Trim();
         entity.IsPrimary = request.IsPrimary;
         entity.IsActive = request.IsActive;
         entity.ModifiedBy = _currentUser.UserId;
+        if (request.ProductVariantId.HasValue && !await _repository.VariantBelongsAsync(companyId, request.ProductId, request.ProductVariantId.Value))
+            throw new DomainException("Variant does not belong to the selected product.");
+        if (request.IsPrimary) await _repository.ClearPrimaryAsync(companyId, request.ProductId, request.UnitId, id);
 
         await _repository.UpdateAsync(entity);
         await _auditService.WriteAsync("Barcode", id.ToString(), "Update", _currentUser.Username);
@@ -404,8 +424,10 @@ public class BarcodeService : IBarcodeService
         CompanyId = e.CompanyId,
         Barcode = e.BarcodeValue,
         ProductId = e.ProductId,
+        ProductVariantId = e.ProductVariantId,
         UnitId = e.UnitId,
         BarcodeType = e.BarcodeType,
+        BarcodeSource = e.BarcodeSource,
         IsPrimary = e.IsPrimary,
         IsActive = e.IsActive,
         CreatedAt = e.CreatedAt

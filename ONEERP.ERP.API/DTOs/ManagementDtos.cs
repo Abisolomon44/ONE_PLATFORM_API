@@ -6,79 +6,123 @@ public record UpdateRoleRequest(string Name, string? Description, bool IsActive,
 
 public record SetRolePermissionsRequest(List<string> PermissionCodes);
 
-public record CreateCompanyRequest(
-    string CompanyCode,
-    string CompanyName,
-    string? ShortName,
-    string? Abbreviation,
-    int BusinessTypeId,
-    int IndustryTypeId,
-    int? GSTRegistrationTypeId,
-    string? GSTNumber,
-    string? PANNumber,
-    string? TANNumber,
-    string? CINNumber,
-    string? RegistrationNumber,
-    int CurrencyId,
-    int LanguageId,
-    int TimeZoneId,
-    int? CompanyGroupId,
-    int? BusinessUnitId,
-    string? Website,
-    string? Email,
-    string? Phone,
-    string? Mobile,
-    string? LogoUrl,
-    int? DefaultFinancialYearId,
-    bool MultiBranchEnabled,
-    bool MultiWarehouseEnabled,
-    bool MultiCurrencyEnabled,
-    string? DateFormat,
-    string? TimeFormat,
-    string? NumberFormat,
-    int? DefaultWarehouseId,
-    string? Theme,
-    string? PrimaryColor,
-    string? SecondaryColor,
-    string? Remarks,
-    long? EntityId = null);
+/// <summary>
+/// Optional Entity payload (addresses/contacts/files/notes/tags) that can be submitted
+/// together with Company create so the whole thing happens in one SQL transaction.
+/// Reuses the Entity model — no duplicate DTOs.
+/// </summary>
+public class CompanyEntityPayload
+{
+    public List<CreateAddressRequest>? Addresses { get; set; }
+    public List<CreateContactRequest>? Contacts { get; set; }
+    public List<CreateFileRequest>? Files { get; set; }
+    public List<CreateNoteRequest>? Notes { get; set; }
+    public List<CreateTagRequest>? Tags { get; set; }
+}
 
-public record UpdateCompanyRequest(
-    string CompanyName,
-    string? ShortName,
-    string? Abbreviation,
-    int BusinessTypeId,
-    int IndustryTypeId,
-    int? GSTRegistrationTypeId,
-    string? GSTNumber,
-    string? PANNumber,
-    string? TANNumber,
-    string? CINNumber,
-    string? RegistrationNumber,
-    int CurrencyId,
-    int LanguageId,
-    int TimeZoneId,
-    bool IsActive,
-    bool IsBlocked,
-    int? CompanyGroupId,
-    int? BusinessUnitId,
-    string? Website,
-    string? Email,
-    string? Phone,
-    string? Mobile,
-    string? LogoUrl,
-    int? DefaultFinancialYearId,
-    bool? MultiBranchEnabled,
-    bool? MultiWarehouseEnabled,
-    bool? MultiCurrencyEnabled,
-    string? DateFormat,
-    string? TimeFormat,
-    string? NumberFormat,
-    int? DefaultWarehouseId,
-    string? Theme,
-    string? PrimaryColor,
-    string? SecondaryColor,
-    string? Remarks);
+/// <summary>
+/// Property-based request (not a positional record) so that a JSON body omitting
+/// optional fields deserializes cleanly instead of failing binding. Server-authoritative
+/// defaults apply for omitted flags.
+/// </summary>
+public class CreateCompanyRequest
+{
+    public string CompanyCode { get; set; } = string.Empty;          // optional at request level — server generates when empty (GetNextCodeAsync)
+    public string CompanyName { get; set; } = string.Empty;
+    public string? ShortName { get; set; }
+    public string? Abbreviation { get; set; }
+    public int BusinessTypeId { get; set; }
+    public int IndustryTypeId { get; set; }
+    public int? BusinessCategoryId { get; set; }
+    public int? CountryId { get; set; }
+    public int? GSTRegistrationTypeId { get; set; }
+    public string? GSTNumber { get; set; }
+    public string? PANNumber { get; set; }
+    public string? TANNumber { get; set; }
+    public string? CINNumber { get; set; }
+    public string? RegistrationNumber { get; set; }
+    public int CurrencyId { get; set; }
+    public int LanguageId { get; set; }
+    public int TimeZoneId { get; set; }
+    public int? CompanyGroupId { get; set; }
+    public int? BusinessUnitId { get; set; }
+    public string? Website { get; set; }
+    public string? Email { get; set; }
+    public string? Phone { get; set; }
+    public string? Mobile { get; set; }
+    public string? LogoUrl { get; set; }
+    public byte[]? LogoData { get; set; }
+    public int? DefaultFinancialYearId { get; set; }
+    public bool MultiBranchEnabled { get; set; } = true;
+    public bool MultiWarehouseEnabled { get; set; } = true;
+    public bool MultiCurrencyEnabled { get; set; }
+    public string? DateFormat { get; set; }
+    public string? TimeFormat { get; set; }
+    public string? NumberFormat { get; set; }
+    public string? FirstDayOfWeek { get; set; }
+    public int? DefaultWarehouseId { get; set; }
+    public string? Theme { get; set; }
+    public string? PrimaryColor { get; set; }
+    public string? SecondaryColor { get; set; }
+    public string? Remarks { get; set; }
+
+    /// <summary>Existing Entity row to attach instead of creating a new one (validated for existence + free-for-association status).</summary>
+    public long? EntityId { get; set; }
+
+    /// <summary>Optional entity payload (addresses/contacts/files/notes/tags) created inside the same transaction.</summary>
+    public CompanyEntityPayload? Entity { get; set; }
+}
+
+/// <summary>
+/// Property-based update request. Nullable non-bool fields keep existing schema nullability;
+/// bool? Multi* flags maintain the existing "null keeps current value" semantics.
+/// </summary>
+public class UpdateCompanyRequest
+{
+    public string CompanyName { get; set; } = string.Empty;
+    public string? ShortName { get; set; }
+    public string? Abbreviation { get; set; }
+    public int BusinessTypeId { get; set; }
+    public int IndustryTypeId { get; set; }
+    public int? BusinessCategoryId { get; set; }
+    public int? CountryId { get; set; }
+    public int? GSTRegistrationTypeId { get; set; }
+    public string? GSTNumber { get; set; }
+    public string? PANNumber { get; set; }
+    public string? TANNumber { get; set; }
+    public string? CINNumber { get; set; }
+    public string? RegistrationNumber { get; set; }
+    public int CurrencyId { get; set; }
+    public int LanguageId { get; set; }
+    public int TimeZoneId { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsBlocked { get; set; }
+    public bool? IsSetupCompleted { get; set; }
+    public int? CompanyGroupId { get; set; }
+    public int? BusinessUnitId { get; set; }
+    public string? Website { get; set; }
+    public string? Email { get; set; }
+    public string? Phone { get; set; }
+    public string? Mobile { get; set; }
+    public string? LogoUrl { get; set; }
+    public byte[]? LogoData { get; set; }
+    public int? DefaultFinancialYearId { get; set; }
+    public bool? MultiBranchEnabled { get; set; }
+    public bool? MultiWarehouseEnabled { get; set; }
+    public bool? MultiCurrencyEnabled { get; set; }
+    public string? DateFormat { get; set; }
+    public string? TimeFormat { get; set; }
+    public string? NumberFormat { get; set; }
+    public string? FirstDayOfWeek { get; set; }
+    public int? DefaultWarehouseId { get; set; }
+    public string? Theme { get; set; }
+    public string? PrimaryColor { get; set; }
+    public string? SecondaryColor { get; set; }
+    public string? Remarks { get; set; }
+
+    /// <summary>Rowversion token read at GET time; required for conflict detection (null = skip check for legacy callers).</summary>
+    public byte[]? ConcurrencyVersion { get; set; }
+}
 
 public record UpdateSettingsRequest(Dictionary<string, string> Settings);
 

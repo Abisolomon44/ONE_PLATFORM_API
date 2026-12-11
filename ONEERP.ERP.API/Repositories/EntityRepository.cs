@@ -7,6 +7,8 @@ namespace ONEERP.ERP.API.Repositories;
 public interface IEntityRepository
 {
     Task<bool> CodeExistsAsync(string entityType, string entityCode, IDbConnection? connection = null, IDbTransaction? transaction = null);
+    /// <summary>True when any business master already points at this Entity (company/branch/warehouse/store/service/employee/partner).</summary>
+    Task<bool> IsEntityLinkedToMasterAsync(long entityId);
     Task<string> GetNextCodeAsync(string entityType, IDbConnection? connection = null, IDbTransaction? transaction = null);
     Task<long> InsertEntityAsync(Entity entity, IDbConnection? connection = null, IDbTransaction? transaction = null);
     Task<long> InsertAddressAsync(Address address, IDbConnection? connection = null, IDbTransaction? transaction = null);
@@ -72,6 +74,21 @@ public class EntityRepository : TenantRepositoryBase, IEntityRepository
         {
             if (own) conn.Dispose();
         }
+    }
+
+    public async Task<bool> IsEntityLinkedToMasterAsync(long entityId)
+    {
+        using var connection = OpenTenant();
+        return await Sql.ExecuteScalarAsync<bool>(connection, @"
+            SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.Companies   WHERE EntityId = @entityId)
+                         OR EXISTS (SELECT 1 FROM dbo.Branches     WHERE EntityId = @entityId)
+                         OR EXISTS (SELECT 1 FROM dbo.Warehouses   WHERE EntityId = @entityId)
+                         OR EXISTS (SELECT 1 FROM dbo.Stores       WHERE EntityId = @entityId)
+                         OR EXISTS (SELECT 1 FROM dbo.Services     WHERE EntityId = @entityId)
+                         OR EXISTS (SELECT 1 FROM dbo.Employees    WHERE EntityId = @entityId)
+                         OR EXISTS (SELECT 1 FROM dbo.BusinessPartners WHERE EntityId = @entityId)
+                    THEN 1 ELSE 0 END",
+            new { entityId });
     }
 
     public async Task<long> InsertEntityAsync(Entity entity, IDbConnection? connection = null, IDbTransaction? transaction = null)

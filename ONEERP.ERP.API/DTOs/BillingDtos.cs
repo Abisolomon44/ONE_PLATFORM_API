@@ -211,6 +211,14 @@ public class StockDto
     public decimal AverageCost { get; set; }
     public decimal LastPurchaseRate { get; set; }
     public DateTime UpdatedAt { get; set; }
+    public string ProductCode { get; set; } = string.Empty;
+    public string ProductName { get; set; } = string.Empty;
+    public string BranchName { get; set; } = string.Empty;
+    public string WarehouseName { get; set; } = string.Empty;
+    public string UnitName { get; set; } = string.Empty;
+    public decimal? ReorderLevel { get; set; }
+    public decimal StockValue { get; set; }
+    public string StockStatus { get; set; } = "OK";
 }
 
 public class StockTransactionDto
@@ -230,6 +238,14 @@ public class StockTransactionDto
     public decimal BalanceQuantity { get; set; }
     public DateTime TransactionDate { get; set; }
     public string? Remarks { get; set; }
+    public string CompanyName { get; set; } = string.Empty;
+    public string BranchName { get; set; } = string.Empty;
+    public string WarehouseName { get; set; } = string.Empty;
+    public string ProductCode { get; set; } = string.Empty;
+    public string ProductName { get; set; } = string.Empty;
+    public string UnitName { get; set; } = string.Empty;
+    public long CreatedByUserID { get; set; }
+    public DateTime CreatedAt { get; set; }
 }
 
 /* ---------------- Purchase Return ---------------- */

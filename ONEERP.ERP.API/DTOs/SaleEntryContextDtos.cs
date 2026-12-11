@@ -23,8 +23,19 @@ public class SaleEntryStoreDto
     public string? Code { get; set; }
 }
 
+public class SaleEntryWarehouseDto
+{
+    public int Id { get; set; }
+    public int CompanyId { get; set; }
+    public int? BranchId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? Code { get; set; }
+    public bool IsDefault { get; set; }
+}
+
 public class SaleEntryCounterDto
 {
+    public int AssignmentId { get; set; }
     public int Id { get; set; }
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
@@ -66,6 +77,7 @@ public class SaleEntryContextResponse
     public List<SaleEntryCompanyDto> Companies { get; set; } = new();
     public List<SaleEntryBranchDto> Branches { get; set; } = new();
     public List<SaleEntryStoreDto> Stores { get; set; } = new();
+    public List<SaleEntryWarehouseDto> Warehouses { get; set; } = new();
 
     public SaleEntryCompanyDto? Company { get; set; }
     public SaleEntryBranchDto? Branch { get; set; }
@@ -84,6 +96,8 @@ public class SaleEntryContextValidateRequest
     public int CounterId { get; set; }
     public int OperatorId { get; set; }
     public long PosSessionId { get; set; }
+    public int AssignmentId { get; set; }
+    public int? WarehouseId { get; set; }
 }
 
 public class SaleEntryContextValidateResponse

@@ -1,4 +1,5 @@
 using ONEERP.ERP.API.DTOs;
+using System.Data;
 using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.Repositories;
 using ONEERP.Shared.Exceptions;
@@ -47,6 +48,14 @@ public class StockService : IStockService
                 AverageCost = e.AverageCost,
                 LastPurchaseRate = e.LastPurchaseRate,
                 UpdatedAt = e.UpdatedAt,
+                ProductCode = e.ProductCode,
+                ProductName = e.ProductName,
+                BranchName = e.BranchName,
+                WarehouseName = e.WarehouseName,
+                UnitName = e.UnitName,
+                ReorderLevel = e.ReorderLevel,
+                StockValue = e.StockValue,
+                StockStatus = e.StockStatus,
             }).ToList(),
             TotalCount = total,
             PageNumber = page,
@@ -76,6 +85,14 @@ public class StockService : IStockService
                 BalanceQuantity = e.BalanceQuantity,
                 TransactionDate = e.TransactionDate,
                 Remarks = e.Remarks,
+                CompanyName = e.CompanyName,
+                BranchName = e.BranchName,
+                WarehouseName = e.WarehouseName,
+                ProductCode = e.ProductCode,
+                ProductName = e.ProductName,
+                UnitName = e.UnitName,
+                CreatedByUserID = e.CreatedByUserID,
+                CreatedAt = e.CreatedAt,
             }).ToList(),
             TotalCount = total,
             PageNumber = page,
@@ -137,7 +154,7 @@ public interface IPurchaseReturnService
     Task<PaginatedResult<PurchaseReturnDto>> GetPagedAsync(long companyId, int page, int size, string search);
     Task<PurchaseReturnDto?> GetByIdAsync(long id);
     Task<string> GetNextReturnNoAsync(long companyId);
-    Task<PurchaseReturnDto> CreateAsync(long companyId, long userId, CreatePurchaseReturnRequest request);
+    Task<PurchaseReturnDto> CreateAsync(long companyId, long userId, CreatePurchaseReturnRequest request, IDbConnection connection, IDbTransaction transaction);
     Task<PurchaseReturnDto> UpdateAsync(long id, long userId, UpdatePurchaseReturnRequest request);
     Task DeleteAsync(long id);
     Task<PurchaseReturnDto> CancelAsync(long id, long userId, string reason);
@@ -189,11 +206,11 @@ public class PurchaseReturnService : IPurchaseReturnService
 
     public Task<string> GetNextReturnNoAsync(long companyId) => _repo.GetNextReturnNoAsync(companyId);
 
-    public async Task<PurchaseReturnDto> CreateAsync(long companyId, long userId, CreatePurchaseReturnRequest r)
+    public async Task<PurchaseReturnDto> CreateAsync(long companyId, long userId, CreatePurchaseReturnRequest r, IDbConnection connection, IDbTransaction transaction)
     {
         var entity = await BuildAsync(companyId, userId, r.PurchaseId, r.ReturnDate, r.Items, r.Reason, r.Remarks, excludeReturnId: 0);
-        await _repo.InsertAsync(entity);
-        return Map(await _repo.GetByIdAsync(entity.PurchaseReturnId) ?? entity);
+        await _repo.InsertAsync(entity, connection, transaction);
+        return Map(entity);
     }
 
     public async Task<PurchaseReturnDto> UpdateAsync(long id, long userId, UpdatePurchaseReturnRequest r)

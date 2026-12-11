@@ -33,16 +33,27 @@ public class StockRepository : TenantRepositoryBase, IStockRepository
         var sp = string.IsNullOrWhiteSpace(search) ? "%" : $"%{search}%";
         var offset = (pageNumber - 1) * pageSize;
         var total = await Sql.QuerySingleOrDefaultAsync<int>(connection,
-            "SELECT COUNT(*) FROM dbo.Stock WHERE CompanyId = @companyId AND (@warehouseId IS NULL OR WarehouseId = @warehouseId) AND (@productId IS NULL OR ProductId = @productId)",
-            new { companyId, warehouseId, productId });
+            @"SELECT COUNT(*) FROM dbo.Stock s
+              LEFT JOIN dbo.Products p ON p.Id = s.ProductId
+              LEFT JOIN dbo.Warehouses w ON w.Id = s.WarehouseId
+              WHERE s.CompanyId = @companyId AND (@warehouseId IS NULL OR s.WarehouseId = @warehouseId) AND (@productId IS NULL OR s.ProductId = @productId)
+                AND (@search = '' OR p.ProductCode LIKE '%' + @search + '%' OR p.ProductName LIKE '%' + @search + '%' OR w.WarehouseName LIKE '%' + @search + '%')",
+            new { companyId, warehouseId, productId, search = search ?? string.Empty });
         var items = await Sql.QueryAsync<Stock>(connection,
             @"SELECT * FROM (
-                SELECT *, ROW_NUMBER() OVER (ORDER BY StockId DESC) AS _rn
-                FROM dbo.Stock
-                WHERE CompanyId = @companyId AND (@warehouseId IS NULL OR WarehouseId = @warehouseId) AND (@productId IS NULL OR ProductId = @productId)
+                SELECT s.*, p.ProductCode, p.ProductName, p.ReorderLevel,
+                       b.BranchName, w.WarehouseName, u.UnitName,
+                       ROW_NUMBER() OVER (ORDER BY s.StockId DESC) AS _rn
+                FROM dbo.Stock s
+                LEFT JOIN dbo.Products p ON p.Id = s.ProductId
+                LEFT JOIN dbo.Branches b ON b.Id = s.BranchId
+                LEFT JOIN dbo.Warehouses w ON w.Id = s.WarehouseId
+                LEFT JOIN dbo.Units u ON u.Id = s.UnitId
+                WHERE s.CompanyId = @companyId AND (@warehouseId IS NULL OR s.WarehouseId = @warehouseId) AND (@productId IS NULL OR s.ProductId = @productId)
+                  AND (@search = '' OR p.ProductCode LIKE '%' + @search + '%' OR p.ProductName LIKE '%' + @search + '%' OR w.WarehouseName LIKE '%' + @search + '%')
               ) t
               WHERE t._rn > @offset AND t._rn <= @offset + @pageSize",
-            new { companyId, warehouseId, productId, offset, pageSize });
+            new { companyId, warehouseId, productId, search = search ?? string.Empty, offset, pageSize });
         return (items.ToList(), total);
     }
 
@@ -51,13 +62,13 @@ public class StockRepository : TenantRepositoryBase, IStockRepository
         using var connection = OpenTenant();
 
         // Build WHERE clause
-        var where = "WHERE CompanyId = @companyId";
-        if (productId.HasValue) where += " AND ProductId = @productId";
-        if (warehouseId.HasValue) where += " AND WarehouseId = @warehouseId";
+        var where = "WHERE st.CompanyId = @companyId";
+        if (productId.HasValue) where += " AND st.ProductId = @productId";
+        if (warehouseId.HasValue) where += " AND st.WarehouseId = @warehouseId";
 
         // Get total count
         var total = await Sql.QuerySingleOrDefaultAsync<int>(connection,
-            $"SELECT COUNT(*) FROM dbo.StockTransaction {where}",
+            $"SELECT COUNT(*) FROM dbo.StockTransaction st {where}",
             new { companyId, productId, warehouseId });
 
         // Calculate running balance using window function (chronological ASC)
@@ -65,17 +76,24 @@ public class StockRepository : TenantRepositoryBase, IStockRepository
         var sql = $@"
             WITH OrderedTx AS (
                 SELECT
-                    StockTransactionId,
-                    CompanyId, BranchId, WarehouseId, ProductId, UnitId,
-                    TransactionType, ReferenceType, ReferenceId,
-                    QuantityIn, QuantityOut, Rate, TransactionDate, Remarks, CreatedByUserID,
+                    st.StockTransactionId,
+                    st.CompanyId, st.BranchId, st.WarehouseId, st.ProductId, st.UnitId,
+                    c.CompanyName, b.BranchName, w.WarehouseName,
+                    p.ProductCode, p.ProductName, u.UnitName,
+                    st.TransactionType, st.ReferenceType, st.ReferenceId,
+                    st.QuantityIn, st.QuantityOut, st.Rate, st.TransactionDate, st.Remarks, st.CreatedByUserID, st.CreatedAt,
                     -- Running balance: SUM(QuantityIn - QuantityOut) OVER (PARTITION BY key ORDER BY date, id)
-                    SUM(QuantityIn - QuantityOut) OVER (
-                        PARTITION BY CompanyId, BranchId, WarehouseId, ProductId, UnitId
-                        ORDER BY TransactionDate, StockTransactionId
+                    SUM(st.QuantityIn - st.QuantityOut) OVER (
+                        PARTITION BY st.CompanyId, st.BranchId, st.WarehouseId, st.ProductId, st.UnitId
+                        ORDER BY st.TransactionDate, st.StockTransactionId
                         ROWS UNBOUNDED PRECEDING
                     ) AS RunningBalance
-                FROM dbo.StockTransaction
+                FROM dbo.StockTransaction st
+                LEFT JOIN dbo.Companies c ON c.Id = st.CompanyId
+                LEFT JOIN dbo.Branches b ON b.Id = st.BranchId
+                LEFT JOIN dbo.Warehouses w ON w.Id = st.WarehouseId
+                LEFT JOIN dbo.Products p ON p.Id = st.ProductId
+                LEFT JOIN dbo.Units u ON u.Id = st.UnitId
                 {where}
             ),
             Paged AS (
@@ -88,10 +106,11 @@ public class StockRepository : TenantRepositoryBase, IStockRepository
             )
             SELECT
                 StockTransactionId, CompanyId, BranchId, WarehouseId, ProductId, UnitId,
+                CompanyName, BranchName, WarehouseName, ProductCode, ProductName, UnitName,
                 TransactionType, ReferenceType, ReferenceId,
                 QuantityIn, QuantityOut, Rate,
                 RunningBalance AS BalanceQuantity,
-                TransactionDate, Remarks, CreatedByUserID
+                TransactionDate, Remarks, CreatedByUserID, CreatedAt
             FROM Paged
             ORDER BY TransactionDate DESC, StockTransactionId DESC;";
 

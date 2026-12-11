@@ -13,6 +13,7 @@ public interface IRoleRepository
     Task<bool> UpdateAsync(Role role, IDbConnection? connection = null, IDbTransaction? transaction = null);
     Task<bool> SoftDeleteAsync(int roleId, string? modifiedBy, IDbConnection? connection = null, IDbTransaction? transaction = null);
     Task<IEnumerable<Role>> GetRolesForUserAsync(int userId);
+    Task<int> CountUsersByRoleAsync(int roleId);
     Task<IEnumerable<int>> GetRoleIdsForUserAsync(int userId);
     Task<IEnumerable<string>> GetPermissionsForRoleAsync(int roleId);
     Task<IEnumerable<string>> GetPermissionsForUserAsync(int userId);
@@ -130,6 +131,16 @@ public class RoleRepository : TenantRepositoryBase, IRoleRepository
             INNER JOIN dbo.UserRoles ur ON ur.RoleId = r.RoleId
             WHERE ur.UserId = @userId AND r.IsDeleted = 0 AND r.IsActive = 1",
             new { userId });
+    }
+
+    public async Task<int> CountUsersByRoleAsync(int roleId)
+    {
+        using var connection = OpenTenant();
+        return await Sql.ExecuteScalarAsync<int>(connection, @"
+            SELECT COUNT(1)
+            FROM dbo.UserRoles ur
+            INNER JOIN dbo.Users u ON u.UserId = ur.UserId
+            WHERE ur.RoleId = @roleId AND u.IsDeleted = 0;", new { roleId });
     }
 
     public async Task<IEnumerable<int>> GetRoleIdsForUserAsync(int userId)

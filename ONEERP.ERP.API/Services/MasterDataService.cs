@@ -33,6 +33,17 @@ public interface ICompanyGroupService
     Task<bool> DeleteAsync(int id);
 }
 
+public interface IBusinessCategoryService
+{
+    Task<IEnumerable<BusinessCategoryDto>> GetAllAsync(bool includeInactive = false);
+    Task<PaginatedResult<BusinessCategoryDto>> GetPagedAsync(int pageNumber, int pageSize, string search);
+    Task<BusinessCategoryDto> GetByIdAsync(int id);
+    Task<BusinessCategoryDto> CreateAsync(CreateBusinessCategoryRequest request);
+    Task<BusinessCategoryDto> UpdateAsync(int id, UpdateBusinessCategoryRequest request);
+    Task<bool> SetStatusAsync(int id, UpdateBusinessCategoryStatusRequest request);
+    Task<bool> DeleteAsync(int id);
+}
+
 public class BusinessTypeService : IBusinessTypeService
 {
     private readonly IBusinessTypeRepository _repository;
@@ -363,12 +374,14 @@ public class BusinessPartnerService : IBusinessPartnerService
 public class IndustryTypeService : IIndustryTypeService
 {
     private readonly IIndustryTypeRepository _repository;
+    private readonly IBusinessTypeRepository _businessTypes;
     private readonly IAuditService _auditService;
     private readonly ICurrentUser _currentUser;
 
-    public IndustryTypeService(IIndustryTypeRepository repository, IAuditService auditService, ICurrentUser currentUser)
+    public IndustryTypeService(IIndustryTypeRepository repository, IBusinessTypeRepository businessTypes, IAuditService auditService, ICurrentUser currentUser)
     {
         _repository = repository;
+        _businessTypes = businessTypes;
         _auditService = auditService;
         _currentUser = currentUser;
     }
@@ -391,12 +404,15 @@ public class IndustryTypeService : IIndustryTypeService
         var name = request.Name.Trim();
         if (await _repository.GetByNameAsync(name) is not null)
             throw new DomainException($"An industry type with name '{name}' already exists.");
+        if (request.BusinessTypeId is int businessTypeId && await _businessTypes.GetByIdAsync(businessTypeId) is null)
+            throw new DomainException($"Business type '{businessTypeId}' was not found.");
 
         var entity = new IndustryType
         {
             Name = name,
             Description = request.Description,
             SortOrder = request.SortOrder,
+            BusinessTypeId = request.BusinessTypeId,
             IsActive = true,
             CreatedBy = _currentUser.Username,
             ModifiedBy = _currentUser.Username
@@ -416,11 +432,14 @@ public class IndustryTypeService : IIndustryTypeService
         var duplicate = await _repository.GetByNameAsync(name);
         if (duplicate is not null && duplicate.IndustryTypeId != id)
             throw new DomainException($"An industry type with name '{name}' already exists.");
+        if (request.BusinessTypeId is int businessTypeId && await _businessTypes.GetByIdAsync(businessTypeId) is null)
+            throw new DomainException($"Business type '{businessTypeId}' was not found.");
 
         entity.Name = name;
         entity.Description = request.Description;
         entity.SortOrder = request.SortOrder;
         entity.IsActive = request.IsActive;
+        entity.BusinessTypeId = request.BusinessTypeId;
         entity.ModifiedBy = _currentUser.Username;
 
         await _repository.UpdateAsync(entity);
@@ -441,6 +460,7 @@ public class IndustryTypeService : IIndustryTypeService
     private static IndustryTypeDto Map(IndustryType entity) => new()
     {
         IndustryTypeId = entity.IndustryTypeId,
+        BusinessTypeId = entity.BusinessTypeId,
         Name = entity.Name,
         Description = entity.Description,
         SortOrder = entity.SortOrder,
@@ -797,6 +817,80 @@ public class OperatorTypeService : IOperatorTypeService
         SortOrder = entity.SortOrder,
         IsActive = entity.IsActive
     };
+}
+
+public class BusinessCategoryService : IBusinessCategoryService
+{
+    private readonly IBusinessCategoryRepository _repository;
+    private readonly IBusinessTypeRepository _businessTypes;
+    private readonly IIndustryTypeRepository _industryTypes;
+    private readonly IAuditService _auditService;
+    private readonly ICurrentUser _currentUser;
+
+    public BusinessCategoryService(IBusinessCategoryRepository repository, IBusinessTypeRepository businessTypes, IIndustryTypeRepository industryTypes, IAuditService auditService, ICurrentUser currentUser)
+    { _repository = repository; _businessTypes = businessTypes; _industryTypes = industryTypes; _auditService = auditService; _currentUser = currentUser; }
+
+    public async Task<IEnumerable<BusinessCategoryDto>> GetAllAsync(bool includeInactive = false)
+        => (await _repository.GetAllAsync(includeInactive)).Select(Map).ToList();
+
+    public async Task<PaginatedResult<BusinessCategoryDto>> GetPagedAsync(int pageNumber, int pageSize, string search)
+    {
+        var page = Math.Max(1, pageNumber); var size = Math.Clamp(pageSize, 1, 100); var term = search ?? string.Empty;
+        var items = await _repository.GetPagedAsync(page, size, term); var total = await _repository.CountAsync(term);
+        return new PaginatedResult<BusinessCategoryDto> { Items = items.Select(Map).ToList(), TotalCount = total, PageNumber = page, PageSize = size };
+    }
+
+    public async Task<BusinessCategoryDto> GetByIdAsync(int id)
+        => Map(await _repository.GetByIdAsync(id) ?? throw new NotFoundException($"Business category '{id}' was not found."));
+
+    public async Task<BusinessCategoryDto> CreateAsync(CreateBusinessCategoryRequest request)
+    {
+        var name = request.Name.Trim();
+        if (await _repository.GetByNameAsync(name) is not null) throw new DomainException($"A business category with name '{name}' already exists.");
+        await ValidateRelationshipAsync(request.BusinessTypeId, request.IndustryTypeId);
+        var entity = new BusinessCategory { Name = name, Description = request.Description?.Trim(), SortOrder = request.SortOrder, BusinessTypeId = request.BusinessTypeId, IndustryTypeId = request.IndustryTypeId, IsActive = true, CreatedBy = _currentUser.Username, ModifiedBy = _currentUser.Username };
+        entity.BusinessCategoryId = await _repository.InsertAsync(entity);
+        await _auditService.WriteAsync("BusinessCategory", entity.BusinessCategoryId.ToString(), "Create", _currentUser.Username);
+        return Map(entity);
+    }
+
+    public async Task<BusinessCategoryDto> UpdateAsync(int id, UpdateBusinessCategoryRequest request)
+    {
+        var entity = await _repository.GetByIdAsync(id) ?? throw new NotFoundException($"Business category '{id}' was not found.");
+        var name = request.Name.Trim(); var duplicate = await _repository.GetByNameAsync(name);
+        if (duplicate is not null && duplicate.BusinessCategoryId != id) throw new DomainException($"A business category with name '{name}' already exists.");
+        await ValidateRelationshipAsync(request.BusinessTypeId, request.IndustryTypeId);
+        entity.Name = name; entity.Description = request.Description?.Trim(); entity.SortOrder = request.SortOrder; entity.BusinessTypeId = request.BusinessTypeId; entity.IndustryTypeId = request.IndustryTypeId; entity.IsActive = request.IsActive; entity.ModifiedBy = _currentUser.Username;
+        await _repository.UpdateAsync(entity); await _auditService.WriteAsync("BusinessCategory", id.ToString(), "Update", _currentUser.Username); return Map(entity);
+    }
+
+    public async Task<bool> SetStatusAsync(int id, UpdateBusinessCategoryStatusRequest request)
+    {
+        _ = await _repository.GetByIdAsync(id) ?? throw new NotFoundException($"Business category '{id}' was not found.");
+        var result = await _repository.SetStatusAsync(id, request.IsActive, _currentUser.Username);
+        await _auditService.WriteAsync("BusinessCategory", id.ToString(), request.IsActive ? "Activate" : "Deactivate", _currentUser.Username); return result;
+    }
+
+    public async Task<bool> DeleteAsync(int id)
+    {
+        _ = await _repository.GetByIdAsync(id) ?? throw new NotFoundException($"Business category '{id}' was not found.");
+        if (await _repository.IsReferencedByCompanyAsync(id)) throw new DomainException("This business category is referenced by a company and cannot be deleted.");
+        var result = await _repository.SoftDeleteAsync(id, _currentUser.Username); await _auditService.WriteAsync("BusinessCategory", id.ToString(), "Delete", _currentUser.Username); return result;
+    }
+
+    private async Task ValidateRelationshipAsync(int? businessTypeId, int? industryTypeId)
+    {
+        if (businessTypeId is int bt && await _businessTypes.GetByIdAsync(bt) is null)
+            throw new DomainException($"Business type '{bt}' was not found.");
+        if (industryTypeId is not int it) return;
+        var industry = await _industryTypes.GetByIdAsync(it) ?? throw new DomainException($"Industry type '{it}' was not found.");
+        if (businessTypeId is int selectedBt && industry.BusinessTypeId is int parentBt && selectedBt != parentBt)
+            throw new DomainException("The selected industry type does not belong to the selected business type.");
+        if (businessTypeId is not null && industry.BusinessTypeId is null)
+            throw new DomainException("The selected industry type has not been mapped to a business type.");
+    }
+
+    private static BusinessCategoryDto Map(BusinessCategory x) => new() { BusinessCategoryId = x.BusinessCategoryId, BusinessTypeId = x.BusinessTypeId, IndustryTypeId = x.IndustryTypeId, Name = x.Name, Description = x.Description, SortOrder = x.SortOrder, IsActive = x.IsActive };
 }
 
 public class CompanyGroupService : ICompanyGroupService

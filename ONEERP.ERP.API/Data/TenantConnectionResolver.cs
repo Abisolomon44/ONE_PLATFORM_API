@@ -22,6 +22,8 @@ public class TenantSession
     public int? PlanId { get; set; }
     public string? PlanCode { get; set; }
     public string? PlanName { get; set; }
+    public int MaxUsers { get; set; }
+    public int MaxCompanies { get; set; }
 }
 
 /// <summary>
@@ -87,7 +89,9 @@ public class TenantConnectionResolver : ITenantConnectionResolver
                    s.EndDate AS SubscriptionEnd,
                    s.PlanId,
                    p.PlanCode,
-                   p.PlanName
+                   p.PlanName,
+                   ISNULL(p.MaxUsers, 0) AS MaxUsers,
+                   ISNULL(p.MaxCompanies, 0) AS MaxCompanies
             FROM dbo.Tenants t
             LEFT JOIN dbo.TenantConnections tc ON tc.TenantId = t.TenantId AND tc.IsActive = 1
             OUTER APPLY (SELECT TOP 1 Status, EndDate, PlanId FROM dbo.Subscriptions
@@ -114,6 +118,10 @@ public class TenantConnectionResolver : ITenantConnectionResolver
     /// </summary>
         public async Task<string?> ResolveTenantCodeByUsernameAsync(string username)
         {
+            // The default SuperAdmin username exists in every tenant database;
+            // username-only lookup cannot identify which tenant owns this login.
+            if (string.Equals(username.Trim(), "oneerp", StringComparison.OrdinalIgnoreCase))
+                return null;
             using var connection = _factory.CreatePlatformConnection();
             // Use a slightly longer command timeout for this lookup in case the platform
             // database is under load. Connection-level timeouts are controlled by the
@@ -143,7 +151,7 @@ public class TenantAccessor
         var connectionString = ConnectionString
             ?? throw new DomainException("Tenant context was not resolved for this request.");
         var connection = new SqlConnection(connectionString);
-        connection.Open();
+                connection.Open();
         return connection;
     }
 }

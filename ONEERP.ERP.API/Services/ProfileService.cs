@@ -18,19 +18,22 @@ public class ProfileService : IProfileService
     private readonly IRoleRepository _roleRepository;
     private readonly ICompanyRepository _companyRepository;
     private readonly IAuditService _auditService;
+    private readonly INotificationPublisher _notifications;
 
     public ProfileService(
         ICurrentUser currentUser,
         IUserRepository userRepository,
         IRoleRepository roleRepository,
         ICompanyRepository companyRepository,
-        IAuditService auditService)
+        IAuditService auditService,
+        INotificationPublisher notifications)
     {
         _currentUser = currentUser;
         _userRepository = userRepository;
         _roleRepository = roleRepository;
         _companyRepository = companyRepository;
         _auditService = auditService;
+        _notifications = notifications;
     }
 
     public async Task<ProfileDto> GetAsync()
@@ -102,6 +105,12 @@ public class ProfileService : IProfileService
         var newHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
         await _userRepository.UpdatePasswordAsync(user.UserId, newHash);
         await _auditService.WriteAsync("User", user.UserId.ToString(), "ChangePassword", _currentUser.Username);
+
+        // Security notice, delivered only to the affected user.
+        var notice = NotificationFactory.PasswordChanged(user.UserId, user.Username, DateTime.UtcNow);
+        notice.CompanyId = user.CompanyId;
+        await _notifications.PublishAsync(notice);
+
         return true;
     }
 }

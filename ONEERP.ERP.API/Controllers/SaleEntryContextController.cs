@@ -26,19 +26,20 @@ public class SaleEntryContextController : BaseController
     }
 
     [HttpGet("sale-entry-context")]
-    [Permission(Permissions.SalesView)]
+    [Permission(Permissions.SalesView, Permissions.SalesPOSView)]
     [ProducesResponseType(typeof(ApiResponse<SaleEntryContextResponse>), 200)]
     public async Task<IActionResult> GetSaleEntryContext(
         [FromQuery] int? companyId,
         [FromQuery] int? branchId,
-        [FromQuery] int? storeId)
+        [FromQuery] int? storeId,
+        [FromQuery] int? counterId)
     {
-        var result = await _contextService.GetContextAsync(companyId, branchId, storeId);
+        var result = await _contextService.GetContextAsync(companyId, branchId, storeId, counterId);
         return Ok(ApiResponse<SaleEntryContextResponse>.Ok(result));
     }
 
     [HttpPost("sale-entry-context/validate")]
-    [Permission(Permissions.SalesManage)]
+    [Permission(Permissions.SalesManage, Permissions.SalesPOSView)]
     [ProducesResponseType(typeof(ApiResponse<SaleEntryContextValidateResponse>), 200)]
     public async Task<IActionResult> ValidateSaleEntryContext([FromBody] SaleEntryContextValidateRequest request)
     {

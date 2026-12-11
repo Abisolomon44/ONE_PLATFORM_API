@@ -21,5 +21,8 @@ public abstract class TenantRepositoryBase
         PlatformFactory = platformFactory;
     }
 
+    /// <summary>Opens the current tenant connection for callers that need a shared connection/transaction (must be disposed by the caller).</summary>
+    public IDbConnection OpenTenantConnection() => Accessor.OpenTenantConnection();
+
     protected IDbConnection OpenTenant() => Accessor.OpenTenantConnection();
 }

@@ -1,4 +1,5 @@
 using ONEERP.ERP.API.DTOs;
+using System.Data;
 using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.Repositories;
 using ONEERP.Shared.Exceptions;
@@ -14,7 +15,7 @@ public interface IPurchaseService
     Task<List<PaymentAllocationDto>> GetAllocationsAsync(long id);
     Task<List<StockTransaction>> GetStockTransactionsAsync(long id);
     Task<string> GetNextPurchaseNoAsync(long companyId);
-    Task<PurchaseDto> CreateAsync(long companyId, long userId, CreatePurchaseRequest request);
+    Task<PurchaseDto> CreateAsync(long companyId, long userId, CreatePurchaseRequest request, IDbConnection connection, IDbTransaction transaction);
     Task<PurchaseDto> UpdateAsync(long id, long userId, UpdatePurchaseRequest request);
     Task DeleteAsync(long id);
     Task<PurchaseDto> CancelAsync(long id, long userId, string reason);
@@ -31,6 +32,8 @@ public class PurchaseService : IPurchaseService
     private readonly ICompanyService _companyService;
     private readonly IPaymentTypeService _paymentTypeService;
     private readonly IDataScopeResolver _dataScopeResolver;
+    private readonly IPurchaseSettingsService _settings;
+    private readonly IAuditService _audit;
 
     public PurchaseService(
         IPurchaseRepository repo,
@@ -40,7 +43,9 @@ public class PurchaseService : IPurchaseService
         IBusinessPartnerService businessPartnerService,
         ICompanyService companyService,
         IPaymentTypeService paymentTypeService,
-        IDataScopeResolver dataScopeResolver)
+        IDataScopeResolver dataScopeResolver,
+        IPurchaseSettingsService settings,
+        IAuditService audit)
     {
         _repo = repo;
         _statusRepo = statusRepo;
@@ -50,6 +55,21 @@ public class PurchaseService : IPurchaseService
         _companyService = companyService;
         _paymentTypeService = paymentTypeService;
         _dataScopeResolver = dataScopeResolver;
+        _settings = settings;
+        _audit = audit;
+    }
+
+    /// <summary>
+    /// Enforces the company's PurchaseSettings on the direct (Billing Mode) purchase
+    /// write path. Runs server-side before any row is written; the frontend cannot bypass it.
+    /// </summary>
+    private async Task EnforceWorkflowPolicyAsync(long companyId, CreatePurchaseRequest r)
+    {
+        var settings = await _settings.GetEffectiveAsync(companyId);
+        var blocked = PurchaseWorkflowPolicy.ValidateDirectBill(settings);
+        if (blocked is not null)
+            throw new DomainException(blocked, 409);
+        // BILLING mode: GRN is optional; direct posting remains as-is (backward compatible).
     }
 
     /// <summary>
@@ -91,7 +111,7 @@ public class PurchaseService : IPurchaseService
 
     public Task<string> GetNextPurchaseNoAsync(long companyId) => _repo.GetNextPurchaseNoAsync(companyId);
 
-    public async Task<PurchaseDto> CreateAsync(long companyId, long userId, CreatePurchaseRequest r)
+    public async Task<PurchaseDto> CreateAsync(long companyId, long userId, CreatePurchaseRequest r, IDbConnection connection, IDbTransaction transaction)
     {
         var effectiveCompanyId = await ResolveCompanyScopeAsync(r.CompanyId, companyId);
          var (entity, payment) = await BuildAsync(effectiveCompanyId, userId, r.BranchId, r.WarehouseId, r.SupplierId,
@@ -102,8 +122,32 @@ public class PurchaseService : IPurchaseService
              r.Items, "POSTED", r.Payment, r.PaidAmount, r.BalanceAmount);
         entity.CompanyNameSnapshot = await GetCompanyNameAsync(effectiveCompanyId);
         entity.PriceListId = r.PriceListId;
-        await _repo.InsertAsync(entity, payment);
-        return Map(await _repo.GetByIdAsync(entity.PurchaseId) ?? entity);
+        await EnforceWorkflowPolicyAsync(effectiveCompanyId, r);
+        await _repo.InsertAsync(entity, payment, connection, transaction);
+
+        // Committed atomically with the purchase posting.
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "Purchase",
+            EntityId = entity.PurchaseId.ToString(),
+            Action = "Create",
+            ModuleCode = AuditModules.Purchase,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(effectiveCompanyId),
+            BranchId = ToAuditId(entity.BranchId),
+            Reason = $"Purchase {entity.PurchaseNumber} posted.",
+            AfterData = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                entity.PurchaseNumber,
+                entity.PurchaseDate,
+                entity.SupplierId,
+                entity.TotalGrossAmount,
+                entity.GrandTotal,
+                LineCount = entity.Items?.Count ?? 0
+            })
+        }, connection, transaction);
+
+        return Map(entity);
     }
 
     public async Task<DeleteCheckDto> GetDeleteCheckAsync(long id)
@@ -144,6 +188,25 @@ public class PurchaseService : IPurchaseService
         if (await _repo.CountReturnsAsync(id) > 0)
             throw new DomainException("Cannot cancel: purchase returns reference this purchase.");
         await _repo.CancelAsync(id, userId, reason.Trim());
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "Purchase",
+            EntityId = id.ToString(),
+            Action = "Cancel",
+            ModuleCode = AuditModules.Purchase,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(existing.CompanyId),
+            BranchId = ToAuditId(existing.BranchId),
+            Reason = reason.Trim(),
+            BeforeData = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                existing.PurchaseNumber,
+                existing.GrandTotal,
+                existing.StatusID
+            })
+        });
+
         return Map(await _repo.GetByIdAsync(id) ?? existing);
     }
 
@@ -196,7 +259,29 @@ public class PurchaseService : IPurchaseService
         if (!check.Allowed)
             throw new DomainException(string.Join(" ", check.Reasons));
         await _repo.DeleteAsync(id);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "Purchase",
+            EntityId = id.ToString(),
+            Action = "Delete",
+            ModuleCode = AuditModules.Purchase,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(existing.CompanyId),
+            BranchId = ToAuditId(existing.BranchId),
+            Reason = $"Purchase {existing.PurchaseNumber} deleted.",
+            BeforeData = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                existing.PurchaseNumber,
+                existing.SupplierId,
+                existing.GrandTotal
+            })
+        });
     }
+
+    /// <summary>Business ids are longs; the audit columns are int.</summary>
+    private static int? ToAuditId(long value)
+        => value > 0 && value <= int.MaxValue ? (int)value : null;
 
      private async Task<(Purchase Entity, PurchasePaymentInput? Payment)> BuildAsync(
          long companyId, long userId, long branchId, long warehouseId, long supplierId,

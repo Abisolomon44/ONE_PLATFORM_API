@@ -298,6 +298,9 @@ public interface IBarcodeRepository
 {
     Task<Barcode?> GetByIdAsync(long id);
     Task<bool> ValueInUseAsync(long companyId, string barcode, long? excludeId = null);
+    Task<Barcode?> LookupAsync(long companyId, string barcode);
+    Task<bool> VariantBelongsAsync(long companyId, long productId, long variantId);
+    Task ClearPrimaryAsync(long companyId, long productId, long? unitId, long? excludeId = null);
     Task<IEnumerable<Barcode>> GetAllAsync(long companyId, bool includeInactive = false);
     Task<IEnumerable<Barcode>> GetPagedAsync(long companyId, int pageNumber, int pageSize, string search);
     Task<int> CountAsync(long companyId, string search);
@@ -313,12 +316,21 @@ public class BarcodeRepository : TenantRepositoryBase, IBarcodeRepository
     public BarcodeRepository(ISqlHelper sql, TenantAccessor accessor, IPlatformDbConnectionFactory platformFactory)
         : base(sql, accessor, platformFactory) { }
 
-    public async Task<Barcode?> GetByIdAsync(long id)
+    public async Task<Barcode?> GetByIdAsync(long id)  
     {
         using var connection = OpenTenant();
         return await Sql.QuerySingleOrDefaultAsync<Barcode>(connection,
-            "SELECT * FROM dbo.Barcodes WHERE BarcodeId = @id", new { id });
+            "SELECT BarcodeId,CompanyId,ProductId,ProductVariantId,UnitId,Barcode AS BarcodeValue,BarcodeType,BarcodeSource,IsPrimary,IsActive,CreatedBy,CreatedAt,ModifiedBy,ModifiedAt FROM dbo.Barcodes WHERE BarcodeId = @id", new { id });
     }
+
+    public async Task<Barcode?> LookupAsync(long companyId, string barcode)
+    {
+        using var connection = OpenTenant();
+        return await Sql.QueryFirstOrDefaultAsync<Barcode>(connection,
+            "SELECT TOP 1 BarcodeId,CompanyId,ProductId,ProductVariantId,UnitId,Barcode AS BarcodeValue,BarcodeType,BarcodeSource,IsPrimary,IsActive,CreatedBy,CreatedAt,ModifiedBy,ModifiedAt FROM dbo.Barcodes WHERE CompanyId=@companyId AND Barcode=@barcode AND IsActive=1", new { companyId, barcode });
+    }
+    public async Task<bool> VariantBelongsAsync(long companyId,long productId,long variantId){using var connection=OpenTenant();return await Sql.ExecuteScalarAsync<bool>(connection,"SELECT CASE WHEN EXISTS(SELECT 1 FROM dbo.ProductVariants WHERE CompanyId=@companyId AND ProductId=@productId AND Id=@variantId) THEN 1 ELSE 0 END",new{companyId,productId,variantId});}
+    public async Task ClearPrimaryAsync(long companyId,long productId,long? unitId,long? excludeId=null){using var connection=OpenTenant();await Sql.ExecuteAsync(connection,"UPDATE dbo.Barcodes SET IsPrimary=0,ModifiedAt=SYSUTCDATETIME() WHERE CompanyId=@companyId AND ProductId=@productId AND (@unitId IS NULL OR UnitId=@unitId) AND (@excludeId IS NULL OR BarcodeId<>@excludeId)",new{companyId,productId,unitId,excludeId});}
 
     public async Task<bool> ValueInUseAsync(long companyId, string barcode, long? excludeId = null)
     {
@@ -334,8 +346,8 @@ public class BarcodeRepository : TenantRepositoryBase, IBarcodeRepository
     {
         using var connection = OpenTenant();
         var sql = includeInactive
-            ? "SELECT * FROM dbo.Barcodes WHERE CompanyId = @companyId ORDER BY IsPrimary DESC, BarcodeId DESC"
-            : "SELECT * FROM dbo.Barcodes WHERE CompanyId = @companyId AND IsActive = 1 ORDER BY IsPrimary DESC, BarcodeId DESC";
+            ? "SELECT BarcodeId,CompanyId,ProductId,ProductVariantId,UnitId,Barcode AS BarcodeValue,BarcodeType,BarcodeSource,IsPrimary,IsActive,CreatedBy,CreatedAt,ModifiedBy,ModifiedAt FROM dbo.Barcodes WHERE CompanyId = @companyId ORDER BY IsPrimary DESC, BarcodeId DESC"
+            : "SELECT BarcodeId,CompanyId,ProductId,ProductVariantId,UnitId,Barcode AS BarcodeValue,BarcodeType,BarcodeSource,IsPrimary,IsActive,CreatedBy,CreatedAt,ModifiedBy,ModifiedAt FROM dbo.Barcodes WHERE CompanyId = @companyId AND IsActive = 1 ORDER BY IsPrimary DESC, BarcodeId DESC";
         return await Sql.QueryAsync<Barcode>(connection, sql, new { companyId });
     }
 
@@ -344,7 +356,7 @@ public class BarcodeRepository : TenantRepositoryBase, IBarcodeRepository
         using var connection = OpenTenant();
         var offset = (pageNumber - 1) * pageSize;
         return await Sql.QueryAsync<Barcode>(connection, @"
-            SELECT * FROM dbo.Barcodes
+            SELECT BarcodeId,CompanyId,ProductId,ProductVariantId,UnitId,Barcode AS BarcodeValue,BarcodeType,BarcodeSource,IsPrimary,IsActive,CreatedBy,CreatedAt,ModifiedBy,ModifiedAt FROM dbo.Barcodes
             WHERE CompanyId = @companyId AND IsActive = 1
               AND (@search = '' OR Barcode LIKE '%' + @search + '%' OR BarcodeType LIKE '%' + @search + '%' OR CAST(ProductId AS VARCHAR) LIKE '%' + @search + '%')
             ORDER BY BarcodeId DESC
@@ -391,8 +403,8 @@ public class BarcodeRepository : TenantRepositoryBase, IBarcodeRepository
         try
         {
             const string sql = @"
-                INSERT INTO dbo.Barcodes (CompanyId, ProductId, UnitId, Barcode, BarcodeType, IsPrimary, IsActive, CreatedBy, CreatedAt, ModifiedBy, ModifiedAt)
-                VALUES (@CompanyId, @ProductId, @UnitId, @Barcode, @BarcodeType, @IsPrimary, @IsActive, @CreatedBy, SYSUTCDATETIME(), @ModifiedBy, SYSUTCDATETIME());
+                INSERT INTO dbo.Barcodes (CompanyId, ProductId, ProductVariantId, UnitId, Barcode, BarcodeType, BarcodeSource, IsPrimary, IsActive, CreatedBy, CreatedAt, ModifiedBy, ModifiedAt)
+                VALUES (@CompanyId, @ProductId, @ProductVariantId, @UnitId, @Barcode, @BarcodeType, @BarcodeSource, @IsPrimary, @IsActive, @CreatedBy, SYSUTCDATETIME(), @ModifiedBy, SYSUTCDATETIME());
                 SELECT CAST(SCOPE_IDENTITY() AS bigint);";
             return await Sql.QuerySingleOrDefaultAsync<long>(conn, sql, entity, transaction);
         }
@@ -410,7 +422,7 @@ public class BarcodeRepository : TenantRepositoryBase, IBarcodeRepository
         {
             const string sql = @"
                 UPDATE dbo.Barcodes
-                SET ProductId = @ProductId, UnitId = @UnitId, Barcode = @Barcode, BarcodeType = @BarcodeType,
+                SET ProductId = @ProductId, ProductVariantId = @ProductVariantId, UnitId = @UnitId, Barcode = @Barcode, BarcodeType = @BarcodeType, BarcodeSource = @BarcodeSource,
                     IsPrimary = @IsPrimary, IsActive = @IsActive, ModifiedBy = @ModifiedBy, ModifiedAt = SYSUTCDATETIME()
                 WHERE BarcodeId = @BarcodeId AND CompanyId = @CompanyId;";
             return await Sql.ExecuteAsync(conn, sql, entity, transaction) > 0;

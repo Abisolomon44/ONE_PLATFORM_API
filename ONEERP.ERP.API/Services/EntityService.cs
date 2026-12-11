@@ -1,4 +1,4 @@
-using ONEERP.ERP.API.Data;
+﻿using ONEERP.ERP.API.Data;
 using ONEERP.ERP.API.DTOs;
 using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.Repositories;
@@ -9,6 +9,12 @@ namespace ONEERP.ERP.API.Services;
 public interface IEntityService
 {
     Task<EntityDto> CreateAsync(CreateEntityRequest request);
+    /// <summary>
+    /// Inserts an Entity row and its optional child rows (addresses/contacts/files/notes/tags)
+    /// using the caller's open connection and transaction. The caller owns commit/rollback —
+    /// used by CompanyService so Company + Entity share one atomic SQL transaction.
+    /// </summary>
+    Task<EntityDto> CreateWithinTransactionAsync(Entity entity, CompanyEntityPayload? payload, System.Data.IDbConnection connection, System.Data.IDbTransaction transaction);
     Task<EntityDto?> GetByIdAsync(long entityId);
     Task<EntityDto> ReplaceAddressesAsync(long entityId, IReadOnlyList<CreateAddressRequest> addresses);
     Task<EntityDto> ReplaceContactsAsync(long entityId, IReadOnlyList<CreateContactRequest> contacts);
@@ -76,243 +82,284 @@ public class EntityService : IEntityService
         {
             using var transaction = connection.BeginTransaction();
 
-            entity.EntityId = await _entityRepository.InsertEntityAsync(entity, connection, transaction);
-            dto.EntityId = entity.EntityId;
-
-            foreach (var addressReq in request.Addresses ?? new List<CreateAddressRequest>())
+            await InsertEntityWithChildrenAsync(entity, new CompanyEntityPayload
             {
-                if (IsEmptyAddress(addressReq))
-                    continue;
-
-                var address = new Address
-                {
-                    AddressTypeId = addressReq.AddressTypeId,
-                    AddressLine1 = addressReq.AddressLine1,
-                    AddressLine2 = addressReq.AddressLine2,
-                    AddressLine3 = addressReq.AddressLine3,
-                    AddressLine4 = addressReq.AddressLine4,
-                    AddressLine5 = addressReq.AddressLine5,
-                    Landmark = addressReq.Landmark,
-                    CityId = addressReq.CityId,
-                    StateId = addressReq.StateId,
-                    CountryId = addressReq.CountryId,
-                    PostalCode = addressReq.PostalCode,
-                    IsActive = true,
-                    CreatedBy = createdBy,
-                    ModifiedBy = createdBy
-                };
-
-                address.AddressId = await _entityRepository.InsertAddressAsync(address, connection, transaction);
-
-                await _entityRepository.InsertEntityAddressAsync(new EntityAddress
-                {
-                    EntityId = entity.EntityId,
-                    AddressId = address.AddressId,
-                    IsPrimary = addressReq.IsPrimary,
-                    IsActive = true,
-                    CreatedBy = createdBy
-                }, connection, transaction);
-
-                dto.Addresses.Add(new AddressDto
-                {
-                    AddressId = address.AddressId,
-                    AddressTypeId = address.AddressTypeId,
-                    AddressLine1 = address.AddressLine1,
-                    AddressLine2 = address.AddressLine2,
-                    AddressLine3 = address.AddressLine3,
-                    AddressLine4 = address.AddressLine4,
-                    AddressLine5 = address.AddressLine5,
-                    Landmark = address.Landmark,
-                    CityId = address.CityId,
-                    StateId = address.StateId,
-                    CountryId = address.CountryId,
-                    PostalCode = address.PostalCode,
-                    IsPrimary = addressReq.IsPrimary
-                });
-            }
-
-            foreach (var contactReq in request.Contacts ?? new List<CreateContactRequest>())
-            {
-                if (IsEmptyContact(contactReq))
-                    continue;
-
-                var contact = new Contact
-                {
-                    ContactTypeId = contactReq.ContactTypeId,
-                    ContactName = contactReq.ContactName?.Trim() ?? string.Empty,
-                    Designation = contactReq.Designation,
-                    Email = contactReq.Email,
-                    Mobile = contactReq.Mobile,
-                    Phone = contactReq.Phone,
-                    Website = contactReq.Website,
-                    IsActive = true,
-                    CreatedBy = createdBy,
-                    ModifiedBy = createdBy
-                };
-
-                contact.ContactId = await _entityRepository.InsertContactAsync(contact, connection, transaction);
-
-                await _entityRepository.InsertEntityContactAsync(new EntityContact
-                {
-                    EntityId = entity.EntityId,
-                    ContactId = contact.ContactId,
-                    IsPrimary = contactReq.IsPrimary,
-                    IsActive = true,
-                    CreatedBy = createdBy
-                }, connection, transaction);
-
-                dto.Contacts.Add(new ContactDto
-                {
-                    ContactId = contact.ContactId,
-                    ContactTypeId = contact.ContactTypeId,
-                    ContactName = contact.ContactName,
-                    Designation = contact.Designation,
-                    Email = contact.Email,
-                    Mobile = contact.Mobile,
-                    Phone = contact.Phone,
-                    Website = contact.Website,
-                    IsPrimary = contactReq.IsPrimary
-                });
-            }
-
-            foreach (var fileReq in request.Files ?? new List<CreateFileRequest>())
-            {
-                if (IsEmptyFile(fileReq))
-                    continue;
-
-                var file = new StoredFile
-                {
-                    FileName = fileReq.FileName?.Trim() ?? string.Empty,
-                    OriginalFileName = fileReq.OriginalFileName?.Trim() ?? string.Empty,
-                    BucketName = fileReq.BucketName?.Trim() ?? string.Empty,
-                    ObjectKey = fileReq.ObjectKey?.Trim() ?? string.Empty,
-                    ContentType = fileReq.ContentType,
-                    Extension = fileReq.Extension,
-                    FileSize = fileReq.FileSize,
-                    StorageProvider = string.IsNullOrWhiteSpace(fileReq.StorageProvider) ? "MINIO" : fileReq.StorageProvider.Trim().ToUpperInvariant(),
-                    IsActive = true,
-                    CreatedBy = createdBy,
-                    ModifiedBy = createdBy
-                };
-
-                var fileType = string.IsNullOrWhiteSpace(fileReq.FileType) ? "FILE" : fileReq.FileType.Trim().ToUpperInvariant();
-
-                file.FileId = await _entityRepository.InsertFileAsync(file, connection, transaction);
-
-                await _entityRepository.InsertEntityFileAsync(new EntityFile
-                {
-                    EntityId = entity.EntityId,
-                    FileId = file.FileId,
-                    FileType = fileType,
-                    IsPrimary = fileReq.IsPrimary,
-                    IsActive = true,
-                    CreatedBy = createdBy
-                }, connection, transaction);
-
-                dto.Files.Add(new FileDto
-                {
-                    FileId = file.FileId,
-                    FileType = fileType,
-                    FileName = file.FileName,
-                    OriginalFileName = file.OriginalFileName,
-                    BucketName = file.BucketName,
-                    ObjectKey = file.ObjectKey,
-                    ContentType = file.ContentType,
-                    Extension = file.Extension,
-                    FileSize = file.FileSize,
-                    StorageProvider = file.StorageProvider,
-                    IsPrimary = fileReq.IsPrimary
-                });
-            }
-
-            foreach (var noteReq in request.Notes ?? new List<CreateNoteRequest>())
-            {
-                if (string.IsNullOrWhiteSpace(noteReq.NoteText))
-                    continue;
-
-                var note = new Note
-                {
-                    NoteText = noteReq.NoteText?.Trim() ?? string.Empty,
-                    NoteType = noteReq.NoteType?.Trim(),
-                    IsActive = true,
-                    CreatedBy = createdBy,
-                    ModifiedBy = createdBy
-                };
-
-                note.NoteId = await _entityRepository.InsertNoteAsync(note, connection, transaction);
-
-                await _entityRepository.InsertEntityNoteAsync(new EntityNote
-                {
-                    EntityId = entity.EntityId,
-                    NoteId = note.NoteId,
-                    IsActive = true,
-                    CreatedBy = createdBy
-                }, connection, transaction);
-
-                dto.Notes.Add(new NoteDto
-                {
-                    NoteId = note.NoteId,
-                    NoteText = note.NoteText,
-                    NoteType = note.NoteType
-                });
-            }
-
-            foreach (var tagReq in request.Tags ?? new List<CreateTagRequest>())
-            {
-                if (tagReq.TagId is null && string.IsNullOrWhiteSpace(tagReq.TagName))
-                    continue;
-
-                long tagId = tagReq.TagId ?? 0;
-                var tagDto = new TagDto();
-
-                if (tagReq.TagId is null)
-                {
-                    var tagName = tagReq.TagName?.Trim();
-                    if (string.IsNullOrWhiteSpace(tagName))
-                        throw new DomainException($"Tag name is required when TagId is not provided.");
-
-                    var existing = await _entityRepository.GetTagByNameAsync(tagName, connection, transaction);
-                    if (existing is not null)
-                    {
-                        tagId = existing.TagId;
-                        tagDto.TagId = existing.TagId;
-                        tagDto.TagName = existing.TagName;
-                        tagDto.Color = existing.Color;
-                    }
-                    else
-                    {
-                        var tag = new Tag
-                        {
-                            TagName = tagName,
-                            Color = tagReq.Color?.Trim(),
-                            IsActive = true,
-                            CreatedBy = createdBy,
-                            ModifiedBy = createdBy
-                        };
-                        tag.TagId = await _entityRepository.InsertTagAsync(tag, connection, transaction);
-                        tagDto.TagId = tag.TagId;
-                        tagDto.TagName = tag.TagName;
-                        tagDto.Color = tag.Color;
-                        tagId = tag.TagId;
-                    }
-                }
-
-                await _entityRepository.InsertEntityTagAsync(new EntityTag
-                {
-                    EntityId = entity.EntityId,
-                    TagId = tagId,
-                    IsActive = true,
-                    CreatedBy = createdBy
-                }, connection, transaction);
-
-                dto.Tags.Add(tagDto);
-            }
+                Addresses = request.Addresses,
+                Contacts = request.Contacts,
+                Files = request.Files,
+                Notes = request.Notes,
+                Tags = request.Tags
+            }, dto, connection, transaction, createdBy);
 
             transaction.Commit();
         }
-
         await _auditService.WriteAsync("Entity", entity.EntityId.ToString(), "Create", _currentUser.Username);
 
+        return dto;
+    }
+
+    /// <summary>
+    /// Inserts the Entity row and its optional children using the caller's connection/transaction.
+    /// Shared by CreateAsync (owns its commit) and CreateWithinTransactionAsync (Company-owned tx).
+    /// </summary>
+    private async Task InsertEntityWithChildrenAsync(Entity entity, CompanyEntityPayload payload, EntityDto dto, System.Data.IDbConnection connection, System.Data.IDbTransaction transaction, long? createdBy)
+    {
+        entity.EntityId = await _entityRepository.InsertEntityAsync(entity, connection, transaction);
+        dto.EntityId = entity.EntityId;
+
+        foreach (var addressReq in payload.Addresses ?? new List<CreateAddressRequest>())
+        {
+            if (IsEmptyAddress(addressReq))
+                continue;
+
+            var address = new Address
+            {
+                AddressTypeId = addressReq.AddressTypeId,
+                AddressLine1 = addressReq.AddressLine1,
+                AddressLine2 = addressReq.AddressLine2,
+                AddressLine3 = addressReq.AddressLine3,
+                AddressLine4 = addressReq.AddressLine4,
+                AddressLine5 = addressReq.AddressLine5,
+                Landmark = addressReq.Landmark,
+                CityId = addressReq.CityId,
+                StateId = addressReq.StateId,
+                CountryId = addressReq.CountryId,
+                PostalCode = addressReq.PostalCode,
+                IsActive = true,
+                CreatedBy = createdBy,
+                ModifiedBy = createdBy
+            };
+
+            address.AddressId = await _entityRepository.InsertAddressAsync(address, connection, transaction);
+
+            await _entityRepository.InsertEntityAddressAsync(new EntityAddress
+            {
+                EntityId = entity.EntityId,
+                AddressId = address.AddressId,
+                IsPrimary = addressReq.IsPrimary,
+                IsActive = true,
+                CreatedBy = createdBy
+            }, connection, transaction);
+
+            dto.Addresses.Add(new AddressDto
+            {
+                AddressId = address.AddressId,
+                AddressTypeId = address.AddressTypeId,
+                AddressLine1 = address.AddressLine1,
+                AddressLine2 = address.AddressLine2,
+                AddressLine3 = address.AddressLine3,
+                AddressLine4 = address.AddressLine4,
+                AddressLine5 = address.AddressLine5,
+                Landmark = address.Landmark,
+                CityId = address.CityId,
+                StateId = address.StateId,
+                CountryId = address.CountryId,
+                PostalCode = address.PostalCode,
+                IsPrimary = addressReq.IsPrimary
+            });
+        }
+
+        foreach (var contactReq in payload.Contacts ?? new List<CreateContactRequest>())
+        {
+            if (IsEmptyContact(contactReq))
+                continue;
+
+            var contact = new Contact
+            {
+                ContactTypeId = contactReq.ContactTypeId,
+                ContactName = contactReq.ContactName?.Trim() ?? string.Empty,
+                Designation = contactReq.Designation,
+                Email = contactReq.Email,
+                Mobile = contactReq.Mobile,
+                Phone = contactReq.Phone,
+                Website = contactReq.Website,
+                IsActive = true,
+                CreatedBy = createdBy,
+                ModifiedBy = createdBy
+            };
+
+            contact.ContactId = await _entityRepository.InsertContactAsync(contact, connection, transaction);
+
+            await _entityRepository.InsertEntityContactAsync(new EntityContact
+            {
+                EntityId = entity.EntityId,
+                ContactId = contact.ContactId,
+                IsPrimary = contactReq.IsPrimary,
+                IsActive = true,
+                CreatedBy = createdBy
+            }, connection, transaction);
+
+            dto.Contacts.Add(new ContactDto
+            {
+                ContactId = contact.ContactId,
+                ContactTypeId = contact.ContactTypeId,
+                ContactName = contact.ContactName,
+                Designation = contact.Designation,
+                Email = contact.Email,
+                Mobile = contact.Mobile,
+                Phone = contact.Phone,
+                Website = contact.Website,
+                IsPrimary = contactReq.IsPrimary
+            });
+        }
+
+        foreach (var fileReq in payload.Files ?? new List<CreateFileRequest>())
+        {
+            if (IsEmptyFile(fileReq))
+                continue;
+
+            var file = new StoredFile
+            {
+                FileName = fileReq.FileName?.Trim() ?? string.Empty,
+                OriginalFileName = fileReq.OriginalFileName?.Trim() ?? string.Empty,
+                BucketName = fileReq.BucketName?.Trim() ?? string.Empty,
+                ObjectKey = fileReq.ObjectKey?.Trim() ?? string.Empty,
+                ContentType = fileReq.ContentType,
+                Extension = fileReq.Extension,
+                FileSize = fileReq.FileSize,
+                StorageProvider = string.IsNullOrWhiteSpace(fileReq.StorageProvider) ? "MINIO" : fileReq.StorageProvider.Trim().ToUpperInvariant(),
+                IsActive = true,
+                CreatedBy = createdBy,
+                ModifiedBy = createdBy
+            };
+
+            var fileType = string.IsNullOrWhiteSpace(fileReq.FileType) ? "FILE" : fileReq.FileType.Trim().ToUpperInvariant();
+
+            file.FileId = await _entityRepository.InsertFileAsync(file, connection, transaction);
+
+            await _entityRepository.InsertEntityFileAsync(new EntityFile
+            {
+                EntityId = entity.EntityId,
+                FileId = file.FileId,
+                FileType = fileType,
+                IsPrimary = fileReq.IsPrimary,
+                IsActive = true,
+                CreatedBy = createdBy
+            }, connection, transaction);
+
+            dto.Files.Add(new FileDto
+            {
+                FileId = file.FileId,
+                FileType = fileType,
+                FileName = file.FileName,
+                OriginalFileName = file.OriginalFileName,
+                BucketName = file.BucketName,
+                ObjectKey = file.ObjectKey,
+                ContentType = file.ContentType,
+                Extension = file.Extension,
+                FileSize = file.FileSize,
+                StorageProvider = file.StorageProvider,
+                IsPrimary = fileReq.IsPrimary
+            });
+        }
+
+        foreach (var noteReq in payload.Notes ?? new List<CreateNoteRequest>())
+        {
+            if (string.IsNullOrWhiteSpace(noteReq.NoteText))
+                continue;
+
+            var note = new Note
+            {
+                NoteText = noteReq.NoteText?.Trim() ?? string.Empty,
+                NoteType = noteReq.NoteType?.Trim(),
+                IsActive = true,
+                CreatedBy = createdBy,
+                ModifiedBy = createdBy
+            };
+
+            note.NoteId = await _entityRepository.InsertNoteAsync(note, connection, transaction);
+
+            await _entityRepository.InsertEntityNoteAsync(new EntityNote
+            {
+                EntityId = entity.EntityId,
+                NoteId = note.NoteId,
+                IsActive = true,
+                CreatedBy = createdBy
+            }, connection, transaction);
+
+            dto.Notes.Add(new NoteDto
+            {
+                NoteId = note.NoteId,
+                NoteText = note.NoteText,
+                NoteType = note.NoteType
+            });
+        }
+
+        foreach (var tagReq in payload.Tags ?? new List<CreateTagRequest>())
+        {
+            if (tagReq.TagId is null && string.IsNullOrWhiteSpace(tagReq.TagName))
+                continue;
+
+            long tagId = tagReq.TagId ?? 0;
+            var tagDto = new TagDto();
+
+            if (tagReq.TagId is null)
+            {
+                var tagName = tagReq.TagName?.Trim();
+                if (string.IsNullOrWhiteSpace(tagName))
+                    throw new DomainException($"Tag name is required when TagId is not provided.");
+
+                var existing = await _entityRepository.GetTagByNameAsync(tagName, connection, transaction);
+                if (existing is not null)
+                {
+                    tagId = existing.TagId;
+                    tagDto.TagId = existing.TagId;
+                    tagDto.TagName = existing.TagName;
+                    tagDto.Color = existing.Color;
+                }
+                else
+                {
+                    var tag = new Tag
+                    {
+                        TagName = tagName,
+                        Color = tagReq.Color?.Trim(),
+                        IsActive = true,
+                        CreatedBy = createdBy,
+                        ModifiedBy = createdBy
+                    };
+                    tag.TagId = await _entityRepository.InsertTagAsync(tag, connection, transaction);
+                    tagDto.TagId = tag.TagId;
+                    tagDto.TagName = tag.TagName;
+                    tagDto.Color = tag.Color;
+                    tagId = tag.TagId;
+                }
+            }
+
+            await _entityRepository.InsertEntityTagAsync(new EntityTag
+            {
+                EntityId = entity.EntityId,
+                TagId = tagId,
+                IsActive = true,
+                CreatedBy = createdBy
+            }, connection, transaction);
+
+            dto.Tags.Add(tagDto);
+        }
+
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// Company-owned atomic path: inserts the Entity + children on the caller's open transaction.
+    /// The CALLER owns commit/rollback and the Company row insert. Used by CompanyService
+    /// so Company + Entity share one atomic SQL transaction.
+    /// </summary>
+    public async Task<EntityDto> CreateWithinTransactionAsync(Entity entity, CompanyEntityPayload? payload, System.Data.IDbConnection connection, System.Data.IDbTransaction transaction)
+    {
+        var dto = new EntityDto
+        {
+            EntityType = entity.EntityType,
+            EntityCode = entity.EntityCode,
+            EntityName = entity.EntityName,
+            IsActive = entity.IsActive,
+            Addresses = new List<AddressDto>(),
+            Contacts = new List<ContactDto>(),
+            Files = new List<FileDto>(),
+            Notes = new List<NoteDto>(),
+            Tags = new List<TagDto>()
+        };
+
+        await InsertEntityWithChildrenAsync(entity, payload ?? new CompanyEntityPayload(), dto, connection, transaction, _currentUser.UserId);
         return dto;
     }
 

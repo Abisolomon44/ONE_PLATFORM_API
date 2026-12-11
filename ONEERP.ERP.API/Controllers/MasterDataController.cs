@@ -440,6 +440,59 @@ public class OperatorTypesController : BaseController
 }
 
 [Authorize]
+[Route("api/business-categories")]
+public class BusinessCategoriesController : BaseController
+{
+    private readonly IBusinessCategoryService _service;
+    private readonly IValidator<CreateBusinessCategoryRequest> _createValidator;
+    private readonly IValidator<UpdateBusinessCategoryRequest> _updateValidator;
+
+    public BusinessCategoriesController(IBusinessCategoryService service, IValidator<CreateBusinessCategoryRequest> createValidator, IValidator<UpdateBusinessCategoryRequest> updateValidator)
+    { _service = service; _createValidator = createValidator; _updateValidator = updateValidator; }
+
+    [HttpGet]
+    [ProducesResponseType(typeof(ApiResponse<IEnumerable<BusinessCategoryDto>>), 200)]
+    public async Task<IActionResult> GetAll([FromQuery] bool includeInactive = false, [FromQuery] int? pageNumber = null, [FromQuery] int? pageSize = null, [FromQuery] string search = "")
+    {
+        if (pageNumber is not null || pageSize is not null)
+            return Ok(ApiResponse<PaginatedResult<BusinessCategoryDto>>.Ok(await _service.GetPagedAsync(pageNumber ?? 1, pageSize ?? 25, search)));
+        return Ok(ApiResponse<IEnumerable<BusinessCategoryDto>>.Ok(await _service.GetAllAsync(includeInactive)));
+    }
+
+    [HttpGet("active")]
+    public async Task<IActionResult> GetActive() => Ok(ApiResponse<IEnumerable<BusinessCategoryDto>>.Ok(await _service.GetAllAsync(false)));
+
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> GetById(int id) => Ok(ApiResponse<BusinessCategoryDto>.Ok(await _service.GetByIdAsync(id)));
+
+    [HttpPost]
+    [Permission(Permissions.BusinessCategoriesManage)]
+    public async Task<IActionResult> Create([FromBody] CreateBusinessCategoryRequest request)
+    {
+        var errors = await ValidateAsync(_createValidator, request); if (errors.Count > 0) return BadRequest(ApiResponse<BusinessCategoryDto>.Fail("Validation failed", errors));
+        return Ok(ApiResponse<BusinessCategoryDto>.Ok(await _service.CreateAsync(request), "Business category created successfully"));
+    }
+
+    [HttpPut("{id:int}")]
+    [Permission(Permissions.BusinessCategoriesManage)]
+    public async Task<IActionResult> Update(int id, [FromBody] UpdateBusinessCategoryRequest request)
+    {
+        var errors = await ValidateAsync(_updateValidator, request); if (errors.Count > 0) return BadRequest(ApiResponse<BusinessCategoryDto>.Fail("Validation failed", errors));
+        return Ok(ApiResponse<BusinessCategoryDto>.Ok(await _service.UpdateAsync(id, request), "Business category updated successfully"));
+    }
+
+    [HttpPatch("{id:int}/status")]
+    [Permission(Permissions.BusinessCategoriesManage)]
+    public async Task<IActionResult> SetStatus(int id, [FromBody] UpdateBusinessCategoryStatusRequest request)
+    { await _service.SetStatusAsync(id, request); return Ok(ApiResponse.Ok("Business category status updated successfully")); }
+
+    [HttpDelete("{id:int}")]
+    [Permission(Permissions.BusinessCategoriesManage)]
+    public async Task<IActionResult> Delete(int id)
+    { await _service.DeleteAsync(id); return Ok(ApiResponse.Ok("Business category deleted successfully")); }
+}
+
+[Authorize]
 [Route("api/company-groups")]
 public class CompanyGroupsController : BaseController
 {

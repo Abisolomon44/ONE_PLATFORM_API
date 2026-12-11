@@ -62,5 +62,6 @@ public class SaleEntryContextValidateRequestValidator : AbstractValidator<SaleEn
         RuleFor(x => x.CounterId).GreaterThan(0);
         RuleFor(x => x.OperatorId).GreaterThan(0);
         RuleFor(x => x.PosSessionId).GreaterThan(0);
+        RuleFor(x => x.AssignmentId).GreaterThan(0);
     }
 }

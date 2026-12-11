@@ -62,6 +62,8 @@ public class Payment
     public string? ReferenceNo { get; set; }
     public string? Remarks { get; set; }
     public long StatusID { get; set; }
+    public string? StatusCode { get; set; }
+    public string? StatusName { get; set; }
     public long CreatedByUserID { get; set; }
     public DateTime CreatedAt { get; set; }
     public long? UpdatedByUserID { get; set; }

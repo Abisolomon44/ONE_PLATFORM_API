@@ -141,6 +141,11 @@ public class BranchService : IBranchService
         if (!await _dataScopeResolver.CanAccessCompanyAsync(request.CompanyId))
             throw new UnauthorizedAccess("You do not have access to the selected company.");
 
+        // Branches.BranchTypeId is NOT NULL and has an FK to BranchTypes.  Do
+        // not let a null UI dropdown value reach SQL Server as a raw 500.
+        if (!request.BranchTypeId.HasValue || request.BranchTypeId.Value <= 0)
+            throw new DomainException("Branch type is required.", 400);
+
         var branchCode = request.BranchCode.Trim();
         if (await _repository.CodeInUseAsync(request.CompanyId, branchCode))
             throw new DomainException($"Branch code '{branchCode}' is already in use.");

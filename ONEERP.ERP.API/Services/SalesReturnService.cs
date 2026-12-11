@@ -1,4 +1,5 @@
 using ONEERP.ERP.API.DTOs;
+using System.Data;
 using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.Repositories;
 using ONEERP.Shared.Exceptions;
@@ -11,7 +12,7 @@ public interface ISalesReturnService
     Task<PaginatedResult<SalesReturnDto>> GetPagedAsync(long companyId, int page, int size, string search);
     Task<SalesReturnDto?> GetByIdAsync(long id);
     Task<string> GetNextReturnNoAsync(long companyId);
-    Task<SalesReturnDto> CreateAsync(long companyId, long userId, CreateSalesReturnRequest r);
+    Task<SalesReturnDto> CreateAsync(long companyId, long userId, CreateSalesReturnRequest r, IDbConnection connection, IDbTransaction transaction);
     Task<SalesReturnDto> UpdateAsync(long id, long userId, UpdateSalesReturnRequest r);
     Task<SalesReturnDto> CancelAsync(long id, long userId, string reason);
     Task<RefundDto> CreateRefundAsync(long companyId, long userId, CreateRefundRequest r);
@@ -50,16 +51,16 @@ public class SalesReturnService : ISalesReturnService
 
     public Task<string> GetNextReturnNoAsync(long companyId) => _repo.GetNextReturnNoAsync(companyId);
 
-    public async Task<SalesReturnDto> CreateAsync(long companyId, long userId, CreateSalesReturnRequest r)
+    public async Task<SalesReturnDto> CreateAsync(long companyId, long userId, CreateSalesReturnRequest r, IDbConnection connection, IDbTransaction transaction)
     {
         var entity = await BuildAsync(companyId, userId, r.SalesInvoiceId, r.ReturnDate, r.Items, r.Reason, r.Remarks, r.Refund, excludeReturnId: 0);
-        await _repo.InsertAsync(entity);
+        await _repo.InsertAsync(entity, connection, transaction);
 
         // Optional immediate refund (T030) — a negative-flow Payment against the return.
         if (r.Refund is { Amount: > 0 })
-            await InsertRefundPaymentAsync(entity, userId);
+            await InsertRefundPaymentAsync(entity, userId, connection: connection, transaction: transaction);
 
-        return MapHeader(await _repo.GetByIdAsync(entity.SalesReturnId) ?? entity);
+        return MapHeader(entity);
     }
 
     public async Task<SalesReturnDto> UpdateAsync(long id, long userId, UpdateSalesReturnRequest r)
@@ -240,12 +241,13 @@ public class SalesReturnService : ISalesReturnService
 
     private async Task<long> InsertRefundPaymentAsync(SalesReturn entity, long userId,
         string? paymentDate = null, long? paymentTypeId = null, long? paymentMethodId = null,
-        decimal? amount = null, string? referenceNo = null, string? remarks = null)
+        decimal? amount = null, string? referenceNo = null, string? remarks = null,
+        IDbConnection? connection = null, IDbTransaction? transaction = null)
     {
         var postedStatusId = await _statusRepo.GetIdByCodeAsync("POSTED");
         if (postedStatusId == 0) postedStatusId = 4;
 
-        var paymentId = await _salesRepo.InsertRefundPaymentAsync(new Payment
+        var payment = new Payment
         {
             CompanyId = entity.CompanyId,
             PaymentNo = $"SREF-{DateTime.UtcNow:yyyyMMdd}-{entity.SalesReturnId}",
@@ -261,7 +263,10 @@ public class SalesReturnService : ISalesReturnService
             StatusID = postedStatusId,
             CreatedByUserID = userId,
             CreatedAt = DateTime.UtcNow,
-        });
+        };
+        var paymentId = connection is not null && transaction is not null
+            ? await _salesRepo.InsertRefundPaymentAsync(payment, connection, transaction)
+            : await _salesRepo.InsertRefundPaymentAsync(payment);
         return paymentId;
     }
 

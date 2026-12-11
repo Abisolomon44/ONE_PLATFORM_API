@@ -40,9 +40,11 @@ public class Barcode
     public long BarcodeId { get; set; }
     public long CompanyId { get; set; }
     public long ProductId { get; set; }
+    public long? ProductVariantId { get; set; }
     public long? UnitId { get; set; }
     public string BarcodeValue { get; set; } = string.Empty;
     public string? BarcodeType { get; set; }
+    public string? BarcodeSource { get; set; }
     public bool IsPrimary { get; set; }
     public bool IsActive { get; set; } = true;
     public long? CreatedBy { get; set; }

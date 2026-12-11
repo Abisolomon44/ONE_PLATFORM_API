@@ -197,7 +197,15 @@ public class CounterAssignmentRepository : TenantRepositoryBase, ICounterAssignm
     {
         using var connection = OpenTenant();
         return await Sql.QueryAsync<CounterAssignment>(connection,
-            "SELECT * FROM dbo.CounterAssignments WHERE OperatorId = @operatorId AND IsDeleted = 0 ORDER BY CreatedAt DESC",
+            @"SELECT ca.*, s.StoreName, c.CounterCode, c.CounterName, o.OperatorCode, o.OperatorName
+              FROM dbo.CounterAssignments ca
+              LEFT JOIN dbo.Stores s ON s.StoreId = ca.StoreId
+              LEFT JOIN dbo.Counters c ON c.CounterId = ca.CounterId
+              LEFT JOIN dbo.Operators o ON o.OperatorId = ca.OperatorId
+              WHERE ca.OperatorId = @operatorId AND ca.IsDeleted = 0
+                AND s.IsActive = 1 AND s.IsDeleted = 0
+                AND c.IsActive = 1 AND c.IsDeleted = 0
+              ORDER BY ca.CreatedAt DESC",
             new { operatorId });
     }
 

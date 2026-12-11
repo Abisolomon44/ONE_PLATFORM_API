@@ -166,7 +166,13 @@ public record CreateSalesRequest(
     List<CreateSalesItemInput> Items = null!,
     CreateSalesPaymentInput? Payment = null,
     List<CreateSalesPaymentInput>? Payments = null,
-    long CompanyId = 0);
+    long CompanyId = 0,
+    int? CounterId = null,
+    int? OperatorId = null,
+    int? CounterAssignmentId = null,
+    string? ContextToken = null,
+    int? ContextWarehouseId = null,
+    int? StoreId = null);
 
 public record UpdateSalesRequest(
     long BranchId,

@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
-  <Target Name="KillRunningProcess" BeforeTargets="CoreCompile">
+  <Target Name="KillRunningProcess" BeforeTargets="CoreCompile" Condition="'$(SkipKillRunningProcess)' != 'true'">
     <Exec Command="powershell -Command &quot;Get-Process -Name ONEERP.ERP.API -ErrorAction SilentlyContinue | Stop-Process -Force&quot;" IgnoreExitCode="true" />
   </Target>
 
@@ -17,6 +17,8 @@
   <ItemGroup>
     <PackageReference Include="ClosedXML" Version="0.105.1" />
     <PackageReference Include="Dapper" Version="2.1.66" />
+    <PackageReference Include="FastReport.OpenSource" Version="2027.1.0" />
+    <PackageReference Include="Finbuckle.MultiTenant.AspNetCore" Version="9.4.16" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.0" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.0.2" />
     <PackageReference Include="BCrypt.Net-Next" Version="4.0.3" />

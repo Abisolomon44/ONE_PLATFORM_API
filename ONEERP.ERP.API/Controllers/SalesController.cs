@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 using ONEERP.ERP.API.DTOs;
 using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.Security;
@@ -26,6 +27,8 @@ public class SalesController : BaseController
     private readonly IWarehouseService _warehouseService;
     private readonly ICompanyService _companyService;
     private readonly IDataScopeResolver _dataScopeResolver;
+    private readonly ISaleEntryContextService _saleEntryContextService;
+    private readonly INotificationPublisher _notifications;
 
     public SalesController(
         ISalesService service,
@@ -40,7 +43,9 @@ public class SalesController : BaseController
         IBranchService branchService,
         IWarehouseService warehouseService,
         ICompanyService companyService,
-        IDataScopeResolver dataScopeResolver)
+        IDataScopeResolver dataScopeResolver,
+        ISaleEntryContextService saleEntryContextService,
+        INotificationPublisher notifications)
     {
         _service = service;
         _returnService = returnService;
@@ -55,6 +60,8 @@ public class SalesController : BaseController
         _warehouseService = warehouseService;
         _companyService = companyService;
         _dataScopeResolver = dataScopeResolver;
+        _saleEntryContextService = saleEntryContextService;
+        _notifications = notifications;
     }
 
     [HttpGet]
@@ -182,24 +189,82 @@ public class SalesController : BaseController
     /// creating a duplicate.
     /// </summary>
     [HttpPost]
-    [Permission(Permissions.SalesManage)]
+    [Permission(Permissions.SalesManage, Permissions.SalesPOSView)]
     [ProducesResponseType(typeof(ApiResponse<SalesInvoiceDto>), 200)]
     public async Task<IActionResult> Create([FromBody] CreateSalesRequest request)
     {
-        const string endpoint = "POST /api/sales";
-        var key = Request.Headers["X-Idempotency-Key"].FirstOrDefault();
-        var replay = await _idempotency.TryBeginAsync(_currentUser.CompanyId, endpoint, key ?? string.Empty);
-        if (replay.HasValue)
+        var canManageSales = User.HasClaim(ONEERP.Shared.Constants.ClaimTypes.Permission, Permissions.SalesManage) ||
+            User.HasClaim(ONEERP.Shared.Constants.ClaimTypes.IsSuperAdmin, "true");
+        if (!canManageSales && !string.Equals(request.SourceType, "POS", StringComparison.OrdinalIgnoreCase))
+            return Forbid();
+
+        if (string.Equals(request.SourceType, "POS", StringComparison.OrdinalIgnoreCase))
         {
-            var existing = await _service.GetByIdAsync(replay.Value);
-            if (existing != null)
-                return Ok(ApiResponse<SalesInvoiceDto>.Ok(existing, "Sales invoice already created (idempotent replay)"));
+            if (!SaleEntryContextRules.HasCompletePosCheckoutContext(request))
+                return BadRequest(ApiResponse<SalesInvoiceDto>.Fail("A validated POS context and open session are required to complete this sale."));
+
+            var contextRequest = new SaleEntryContextValidateRequest
+            {
+                CompanyId = checked((int)request.CompanyId),
+                BranchId = checked((int)request.BranchId),
+                StoreId = request.StoreId ?? 0,
+                WarehouseId = request.ContextWarehouseId,
+                CounterId = request.CounterId.GetValueOrDefault(),
+                OperatorId = request.OperatorId.GetValueOrDefault(),
+                AssignmentId = request.CounterAssignmentId.GetValueOrDefault(),
+                PosSessionId = request.POSSessionId.GetValueOrDefault()
+            };
+            if (!_saleEntryContextService.IsContextTokenValid(request.ContextToken, contextRequest))
+                return BadRequest(ApiResponse<SalesInvoiceDto>.Fail("POS context token is invalid or expired. Reopen the POS context and retry."));
+            var validation = await _saleEntryContextService.ValidateContextAsync(contextRequest);
+            if (!validation.IsValid)
+                return BadRequest(ApiResponse<SalesInvoiceDto>.Fail(validation.Message));
         }
 
-        var created = await _service.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request);
-        if (!string.IsNullOrWhiteSpace(key))
-            await _idempotency.CompleteAsync(_currentUser.CompanyId, endpoint, key, created.SalesInvoiceId);
-        return Ok(ApiResponse<SalesInvoiceDto>.Ok(created, "Sales invoice created successfully"));
+        const string endpoint = "POST /api/sales";
+        var key = Request.Headers["X-Idempotency-Key"].FirstOrDefault();
+        var requestHash = IdempotencyPayloadHasher.Compute(request);
+        SalesInvoiceDto? createdInvoice = null;
+        IdempotencyExecutionResult execution;
+        try
+        {
+            execution = await _idempotency.ExecuteCreateAsync(_currentUser.CompanyId, endpoint, key, requestHash,
+                async (connection, transaction) =>
+                {
+                    var created = await _service.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request, connection, transaction);
+                    createdInvoice = created;
+                    return IdempotencyResponseSnapshot.Success(created.SalesInvoiceId, "SalesInvoice",
+                        ApiResponse<SalesInvoiceDto>.Ok(created, "Sales invoice created successfully"));
+                });
+        }
+        catch (IdempotencyInProgressException)
+        {
+            return Conflict(ApiResponse<SalesInvoiceDto>.Fail("A request with this X-Idempotency-Key is still processing. Retry shortly."));
+        }
+
+        // ExecuteCreateAsync has already committed here, so the notification is
+        // published only for a genuine new sale — never for a replay.
+        if (!execution.Replayed && !execution.Conflict && createdInvoice is not null)
+        {
+            await _notifications.PublishAsync(NotificationFactory.SalesInvoiceCreated(
+                createdInvoice.CompanyId, createdInvoice.BranchId, createdInvoice.SalesInvoiceId,
+                createdInvoice.SalesInvoiceNo, createdInvoice.GrandTotal,
+                createdInvoice.Items?.Count ?? 0, createdInvoice.CustomerNameSnapshot));
+        }
+
+        if (execution.Conflict)
+            return Conflict(ApiResponse<SalesInvoiceDto>.Fail("This X-Idempotency-Key was already used with a different request."));
+        if (execution.Body is not null)
+            return IdempotencyResponseSnapshot.Replay(execution);
+        if (execution.LegacyReferenceId is long priorId)
+        {
+            var existing = await _service.GetByIdAsync(priorId);
+            if (existing != null)
+                return Ok(ApiResponse<SalesInvoiceDto>.Ok(existing, "Sales invoice already created (idempotent replay)"));
+            return NotFound(ApiResponse<SalesInvoiceDto>.Fail("The idempotent sales result is not available."));
+        }
+
+        return Conflict(ApiResponse<SalesInvoiceDto>.Fail("The prior idempotency result is incomplete and requires reconciliation."));
     }
 
     [HttpPut("{id:long}")]
@@ -236,6 +301,16 @@ public class SalesController : BaseController
     public async Task<IActionResult> UpdatePayment(long id, [FromBody] UpdateSalesPaymentRequest request)
     {
         await _service.UpdatePaymentsAsync(id, _currentUser.UserId, request.Payments);
+
+        // Payments commit inside UpdatePaymentsAsync, so this runs after commit.
+        var invoice = await _service.GetByIdAsync(id);
+        if (invoice is not null)
+        {
+            await _notifications.PublishAsync(NotificationFactory.SalesPaymentReceived(
+                invoice.CompanyId, invoice.BranchId, invoice.SalesInvoiceId, invoice.SalesInvoiceNo,
+                invoice.PaidAmount, invoice.BalanceAmount, invoice.CustomerNameSnapshot));
+        }
+
         return Ok(ApiResponse<bool>.Ok(true, "Sales payment updated successfully"));
     }
 
@@ -246,7 +321,47 @@ public class SalesController : BaseController
     public async Task<IActionResult> CreateReturn(long salesInvoiceId, [FromBody] CreateSalesReturnRequest request)
     {
         request.SalesInvoiceId = salesInvoiceId;
-        var result = await _returnService.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request);
-        return Ok(ApiResponse<SalesReturnDto>.Ok(result, "Sales return created successfully"));
+        const string endpoint = "POST /api/sales-returns";
+        var key = Request.Headers["X-Idempotency-Key"].FirstOrDefault();
+        var requestHash = IdempotencyPayloadHasher.Compute(request);
+        SalesReturnDto? createdReturn = null;
+        IdempotencyExecutionResult execution;
+        try
+        {
+            execution = await _idempotency.ExecuteCreateAsync(_currentUser.CompanyId, endpoint, key, requestHash,
+                async (connection, transaction) =>
+                {
+                    var created = await _returnService.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request, connection, transaction);
+                    createdReturn = created;
+                    return IdempotencyResponseSnapshot.Success(created.SalesReturnId, "SalesReturn",
+                        ApiResponse<SalesReturnDto>.Ok(created, "Sales return created successfully"));
+                });
+        }
+        catch (IdempotencyInProgressException)
+        {
+            return Conflict(ApiResponse<SalesReturnDto>.Fail("A request with this X-Idempotency-Key is still processing. Retry shortly."));
+        }
+
+        // DedupeKey is the return id, so publishing from this alias and from
+        // POST /api/sales-returns can never produce two notifications.
+        if (!execution.Replayed && !execution.Conflict && createdReturn is not null)
+        {
+            await _notifications.PublishAsync(NotificationFactory.SalesReturnCompleted(
+                createdReturn.CompanyId, createdReturn.BranchId, createdReturn.SalesReturnId,
+                createdReturn.ReturnNumber, createdReturn.RefundAmount));
+        }
+
+        if (execution.Conflict)
+            return Conflict(ApiResponse<SalesReturnDto>.Fail("This X-Idempotency-Key was already used with a different request."));
+        if (execution.Body is not null)
+            return IdempotencyResponseSnapshot.Replay(execution);
+        if (execution.LegacyReferenceId is long priorId)
+        {
+            var prior = await _returnService.GetByIdAsync(priorId);
+            return prior is null
+                ? NotFound(ApiResponse<SalesReturnDto>.Fail("The idempotent sales-return result is not available."))
+                : Ok(ApiResponse<SalesReturnDto>.Ok(prior, "Sales return already created (idempotent replay)"));
+        }
+        return Conflict(ApiResponse<SalesReturnDto>.Fail("The prior idempotency result is incomplete and requires reconciliation."));
     }
 }

@@ -1,4 +1,5 @@
 using ONEERP.ERP.API.DTOs;
+using System.Data;
 using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.Repositories;
 using ONEERP.Shared.Exceptions;
@@ -17,7 +18,7 @@ public interface ISalesService
     Task<List<ProductStockDto>> GetStockAvailabilityAsync(long companyId, long productId);
     Task<List<SalesProductSearchDto>> SearchProductsAsync(long companyId, long branchId, long warehouseId, long? priceListId, string search, int size, bool includeOutOfStock);
     Task<SalesInvoicePrintDto?> GetPrintDataAsync(long salesInvoiceId);
-    Task<SalesInvoiceDto> CreateAsync(long companyId, long userId, CreateSalesRequest request);
+    Task<SalesInvoiceDto> CreateAsync(long companyId, long userId, CreateSalesRequest request, IDbConnection connection, IDbTransaction transaction);
     Task<SalesInvoiceDto> UpdateAsync(long id, long userId, UpdateSalesRequest request);
     Task DeleteAsync(long id);
     Task CancelAsync(long id, long userId, string reason);
@@ -33,6 +34,7 @@ public class SalesService : ISalesService
     private readonly IBusinessPartnerService _businessPartnerService;
     private readonly ICompanyService _companyService;
     private readonly IFinancialYearRepository _financialYearRepository;
+    private readonly IAuditService _audit;
 
     public SalesService(
         ISalesRepository repo,
@@ -41,16 +43,22 @@ public class SalesService : ISalesService
         IProductUnitService unitService,
         IBusinessPartnerService businessPartnerService,
         ICompanyService companyService,
-        IFinancialYearRepository financialYearRepository)
+        IFinancialYearRepository financialYearRepository,
+        IAuditService audit)
     {
         _repo = repo;
         _statusRepo = statusRepo;
+        _audit = audit;
         _productService = productService;
         _unitService = unitService;
         _businessPartnerService = businessPartnerService;
         _companyService = companyService;
         _financialYearRepository = financialYearRepository;
     }
+
+    /// <summary>Business ids are longs; the audit columns are int.</summary>
+    private static int? ToAuditId(long value)
+        => value > 0 && value <= int.MaxValue ? (int)value : null;
 
     private static List<CreateSalesPaymentInput>? ResolvePayments(
         List<CreateSalesPaymentInput>? payments, CreateSalesPaymentInput? single)
@@ -120,7 +128,7 @@ public class SalesService : ISalesService
         long companyId, long branchId, long warehouseId, long? priceListId, string search, int size, bool includeOutOfStock)
         => _repo.SearchProductsAsync(companyId, branchId, warehouseId, priceListId, search, size, includeOutOfStock);
 
-    public async Task<SalesInvoiceDto> CreateAsync(long companyId, long userId, CreateSalesRequest r)
+    public async Task<SalesInvoiceDto> CreateAsync(long companyId, long userId, CreateSalesRequest r, IDbConnection connection, IDbTransaction transaction)
     {
         var effectiveCompanyId = r.CompanyId > 0 ? r.CompanyId : companyId;
         var entity = await BuildAsync(effectiveCompanyId, userId, r.BranchId, r.WarehouseId, r.CustomerId,
@@ -129,8 +137,32 @@ public class SalesService : ISalesService
         entity.CompanyNameSnapshot = await GetCompanyNameAsync(effectiveCompanyId);
         entity.POSSessionId = r.POSSessionId;
         entity.FinancialYearId = await ResolveFinancialYearIdAsync(effectiveCompanyId, entity.InvoiceDate, r.FinancialYearId);
-        await _repo.InsertAsync(entity, ResolvePayments(r.Payments, r.Payment));
-        return Map(await _repo.GetByIdAsync(entity.SalesInvoiceId) ?? entity);
+        await _repo.InsertAsync(entity, ResolvePayments(r.Payments, r.Payment), connection, transaction);
+
+        // Same connection/transaction as the invoice: the audit row commits or
+        // rolls back with the sale, so a success event can never survive a
+        // failed posting.
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "SalesInvoice",
+            EntityId = entity.SalesInvoiceId.ToString(),
+            Action = "Create",
+            ModuleCode = AuditModules.Sales,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(effectiveCompanyId),
+            BranchId = ToAuditId(entity.BranchId),
+            Reason = $"Sales invoice {entity.SalesInvoiceNo} posted.",
+            AfterData = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                entity.SalesInvoiceNo,
+                entity.InvoiceDate,
+                entity.CustomerId,
+                entity.GrandTotal,
+                LineCount = entity.Items?.Count ?? 0
+            })
+        }, connection, transaction);
+
+        return Map(entity);
     }
 
     public async Task<SalesInvoiceDto> UpdateAsync(long id, long userId, UpdateSalesRequest r)
@@ -149,6 +181,33 @@ public class SalesService : ISalesService
         entity.POSSessionId = r.POSSessionId ?? existing.POSSessionId;
         entity.FinancialYearId = await ResolveFinancialYearIdAsync(effectiveCompanyId, entity.InvoiceDate, r.FinancialYearId ?? existing.FinancialYearId);
         await _repo.UpdateAsync(entity);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "SalesInvoice",
+            EntityId = id.ToString(),
+            Action = "Update",
+            ModuleCode = AuditModules.Sales,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(effectiveCompanyId),
+            BranchId = ToAuditId(entity.BranchId),
+            Reason = $"Sales invoice {entity.SalesInvoiceNo} updated.",
+            BeforeData = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                existing.SalesInvoiceNo,
+                existing.InvoiceDate,
+                existing.CustomerId,
+                existing.GrandTotal
+            }),
+            AfterData = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                entity.SalesInvoiceNo,
+                entity.InvoiceDate,
+                entity.CustomerId,
+                entity.GrandTotal
+            })
+        });
+
         return Map(await _repo.GetByIdAsync(id) ?? entity);
     }
 
@@ -173,6 +232,25 @@ public class SalesService : ISalesService
         if (string.Equals(existing.InvoiceStatus, "POSTED", StringComparison.OrdinalIgnoreCase))
             throw new DomainException("Posted sales invoices cannot be deleted. Cancel the invoice instead.");
         await _repo.DeleteAsync(id);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "SalesInvoice",
+            EntityId = id.ToString(),
+            Action = "Delete",
+            ModuleCode = AuditModules.Sales,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(existing.CompanyId),
+            BranchId = ToAuditId(existing.BranchId),
+            Reason = $"Draft sales invoice {existing.SalesInvoiceNo} deleted.",
+            BeforeData = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                existing.SalesInvoiceNo,
+                existing.CustomerId,
+                existing.GrandTotal,
+                existing.InvoiceStatus
+            })
+        });
     }
 
     /// <summary>T031 — cancel a posted invoice; stock is reversed, history is kept.</summary>
@@ -182,6 +260,24 @@ public class SalesService : ISalesService
         if (string.Equals(existing.InvoiceStatus, "CANCELLED", StringComparison.OrdinalIgnoreCase))
             throw new DomainException("Sales invoice is already cancelled.");
         await _repo.CancelAsync(id, userId, reason);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "SalesInvoice",
+            EntityId = id.ToString(),
+            Action = "Cancel",
+            ModuleCode = AuditModules.Sales,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(existing.CompanyId),
+            BranchId = ToAuditId(existing.BranchId),
+            Reason = reason,
+            BeforeData = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                existing.SalesInvoiceNo,
+                existing.InvoiceStatus,
+                existing.GrandTotal
+            })
+        });
     }
 
     /// <summary>T035 — replace an invoice's payments; paid/balance re-derived from GrandTotal.</summary>

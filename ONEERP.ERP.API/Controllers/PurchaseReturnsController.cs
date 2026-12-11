@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 using ONEERP.ERP.API.DTOs;
 using ONEERP.ERP.API.Security;
 using ONEERP.ERP.API.Services;
@@ -15,12 +16,16 @@ public class PurchaseReturnsController : BaseController
     private readonly IPurchaseReturnService _service;
     private readonly ICurrentUser _currentUser;
     private readonly IIdempotencyService _idempotency;
+    private readonly INotificationPublisher _notifications;
 
-    public PurchaseReturnsController(IPurchaseReturnService service, ICurrentUser currentUser, IIdempotencyService idempotency)
+    public PurchaseReturnsController(
+        IPurchaseReturnService service, ICurrentUser currentUser,
+        IIdempotencyService idempotency, INotificationPublisher notifications)
     {
         _service = service;
         _currentUser = currentUser;
         _idempotency = idempotency;
+        _notifications = notifications;
     }
 
     [HttpGet]
@@ -68,27 +73,45 @@ public class PurchaseReturnsController : BaseController
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey = null)
     {
         const string endpoint = "POST:/api/purchase-returns";
-        var begin = await _idempotency.TryBeginCreateAsync(_currentUser.CompanyId, endpoint, idempotencyKey);
-        if (begin.InProgress)
+        var requestHash = IdempotencyPayloadHasher.Compute(request);
+        PurchaseReturnDto? createdReturn = null;
+        IdempotencyExecutionResult execution;
+        try
+        {
+            execution = await _idempotency.ExecuteCreateAsync(_currentUser.CompanyId, endpoint, idempotencyKey, requestHash,
+                async (connection, transaction) =>
+                {
+                    var result = await _service.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request, connection, transaction);
+                    createdReturn = result;
+                    return IdempotencyResponseSnapshot.Success(result.PurchaseReturnId, "PurchaseReturn",
+                        ApiResponse<PurchaseReturnDto>.Ok(result, "Purchase return created successfully"));
+                });
+        }
+        catch (IdempotencyInProgressException)
+        {
             return Conflict(ApiResponse<PurchaseReturnDto>.Fail("A request with this Idempotency-Key is still processing. Retry shortly."));
-        if (begin.ReferenceId is long priorId)
+        }
+
+        // Committed above; a replay must not re-announce the same return.
+        if (!execution.Replayed && !execution.Conflict && createdReturn is not null)
+        {
+            await _notifications.PublishAsync(NotificationFactory.PurchaseReturnCompleted(
+                createdReturn.CompanyId, createdReturn.BranchId, createdReturn.PurchaseReturnId,
+                createdReturn.ReturnNumber, createdReturn.GrandTotal));
+        }
+
+        if (execution.Conflict)
+            return Conflict(ApiResponse<PurchaseReturnDto>.Fail("This Idempotency-Key was already used with a different request."));
+        if (execution.Body is not null)
+            return IdempotencyResponseSnapshot.Replay(execution);
+        if (execution.LegacyReferenceId is long priorId)
         {
             var prior = await _service.GetByIdAsync(priorId);
             if (prior is null || prior.CompanyId != _currentUser.CompanyId)
                 return NotFound(ApiResponse<PurchaseReturnDto>.Fail("The idempotent purchase-return result is not available in this company."));
             return Ok(ApiResponse<PurchaseReturnDto>.Ok(prior, "Purchase return already created for this request."));
         }
-        try
-        {
-            var result = await _service.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request);
-            await _idempotency.CompleteAsync(_currentUser.CompanyId, endpoint, idempotencyKey ?? string.Empty, result.PurchaseReturnId);
-            return Ok(ApiResponse<PurchaseReturnDto>.Ok(result, "Purchase return created successfully"));
-        }
-        catch
-        {
-            await _idempotency.AbandonAsync(_currentUser.CompanyId, endpoint, idempotencyKey);
-            throw;
-        }
+        return Conflict(ApiResponse<PurchaseReturnDto>.Fail("The prior idempotency result is incomplete and requires reconciliation."));
     }
 
     [HttpPut("{id:long}")]

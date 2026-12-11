@@ -5,13 +5,16 @@ using ONEERP.ERP.API.Security;
 using ONEERP.Shared.Constants;
 using ONEERP.Shared.Exceptions;
 using ONEERP.Shared.Models;
+using ONEERP.ERP.API.Services;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace ONEERP.ERP.API.Services;
 
 public interface ISaleEntryContextService
 {
-    Task<SaleEntryContextResponse> GetContextAsync(int? companyId, int? branchId, int? storeId);
+    Task<SaleEntryContextResponse> GetContextAsync(int? companyId, int? branchId, int? storeId, int? counterId = null);
     Task<SaleEntryContextValidateResponse> ValidateContextAsync(SaleEntryContextValidateRequest request);
+    bool IsContextTokenValid(string? token, SaleEntryContextValidateRequest request);
 }
 
 public class SaleEntryContextService : ISaleEntryContextService
@@ -24,6 +27,9 @@ public class SaleEntryContextService : ISaleEntryContextService
     private readonly ICounterAssignmentRepository _counterAssignmentRepository;
     private readonly IPOSSessionRepository _posSessionRepository;
     private readonly ICurrentUser _currentUser;
+    private readonly IDataScopeResolver _dataScopeResolver;
+    private readonly IWarehouseService _warehouseService;
+    private readonly IDataProtector _contextTokenProtector;
 
     public SaleEntryContextService(
         ICompanyRepository companyRepository,
@@ -33,7 +39,10 @@ public class SaleEntryContextService : ISaleEntryContextService
         IOperatorRepository operatorRepository,
         ICounterAssignmentRepository counterAssignmentRepository,
         IPOSSessionRepository posSessionRepository,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        IDataScopeResolver dataScopeResolver,
+        IWarehouseService warehouseService,
+        IDataProtectionProvider dataProtectionProvider)
     {
         _companyRepository = companyRepository;
         _branchRepository = branchRepository;
@@ -43,16 +52,19 @@ public class SaleEntryContextService : ISaleEntryContextService
         _counterAssignmentRepository = counterAssignmentRepository;
         _posSessionRepository = posSessionRepository;
         _currentUser = currentUser;
+        _dataScopeResolver = dataScopeResolver;
+        _warehouseService = warehouseService;
+        _contextTokenProtector = dataProtectionProvider.CreateProtector("ONEERP.Sales.POS.Context.v1");
     }
 
-    public async Task<SaleEntryContextResponse> GetContextAsync(int? companyId, int? branchId, int? storeId)
+    public async Task<SaleEntryContextResponse> GetContextAsync(int? companyId, int? branchId, int? storeId, int? counterId = null)
     {
         var response = new SaleEntryContextResponse();
         var userId = _currentUser.UserId;
         var userCompanyId = _currentUser.CompanyId;
 
-        // 1. Load accessible companies
-        var companies = await _companyRepository.GetAccessibleAsync(userId);
+        // 1. Load accessible companies (scope-filtered in SQL; null ids = unrestricted/super admin)
+        var companies = await _companyRepository.GetAccessibleAsync(userId, await _dataScopeResolver.GetAllowedCompanyIdsAsync());
         response.Companies = companies.Select(c => new SaleEntryCompanyDto
         {
             Id = c.Id,
@@ -82,6 +94,12 @@ public class SaleEntryContextService : ISaleEntryContextService
         }
 
         response.Company = response.Companies.FirstOrDefault(c => c.Id == resolvedCompanyId);
+        if (response.Company == null)
+        {
+            response.IsValid = false;
+            response.Message = "No accessible company is available for this POS context";
+            return response;
+        }
 
         // 2. Load accessible branches for the company
         var branches = await _branchRepository.GetAllForCompanyAsync(resolvedCompanyId);
@@ -92,6 +110,10 @@ public class SaleEntryContextService : ISaleEntryContextService
             Name = b.BranchName,
             Code = b.BranchCode
         }).ToList();
+
+        var assignmentStore = !branchId.HasValue && storeId is > 0
+            ? await _storeRepository.GetByIdAsync(storeId.Value)
+            : null;
 
         // Determine selected branch
         int resolvedBranchId;
@@ -112,12 +134,20 @@ public class SaleEntryContextService : ISaleEntryContextService
         else
         {
             // Try to find head office or first active branch
-            resolvedBranchId = response.Branches.FirstOrDefault(b => 
+            resolvedBranchId = assignmentStore?.BranchId is int assignedBranchId && response.Branches.Any(b => b.Id == assignedBranchId)
+                ? assignedBranchId
+                : response.Branches.FirstOrDefault(b => 
                 branches.FirstOrDefault(br => br.Id == b.Id)?.IsHeadOffice == true)?.Id 
                 ?? response.Branches.FirstOrDefault()?.Id ?? 0;
         }
 
         response.Branch = response.Branches.FirstOrDefault(b => b.Id == resolvedBranchId);
+        if (response.Branch == null)
+        {
+            response.IsValid = false;
+            response.Message = "No active branch is available for the selected company";
+            return response;
+        }
 
         // 3. Load accessible stores for the branch
         var stores = await _storeRepository.GetByBranchAsync(resolvedBranchId, false);
@@ -151,13 +181,47 @@ public class SaleEntryContextService : ISaleEntryContextService
         }
 
         response.Store = response.Stores.FirstOrDefault(s => s.Id == resolvedStoreId);
+        if (response.Store == null)
+        {
+            response.IsValid = false;
+            response.Message = "No active store is available for the selected branch";
+            return response;
+        }
+
+        var warehouses = await _warehouseService.GetPagedAsync(resolvedCompanyId, resolvedBranchId, 1, 1000, string.Empty);
+        response.Warehouses = warehouses.Items
+            .Where(w => w.IsActive && !w.IsBlocked && !w.IsDeleted)
+            .Select(w => new SaleEntryWarehouseDto
+            {
+                Id = w.Id,
+                CompanyId = w.CompanyId,
+                BranchId = w.BranchId,
+                Name = w.WarehouseName,
+                Code = w.WarehouseCode,
+                IsDefault = w.IsDefault
+            }).ToList();
 
         // 4. Load default counter for the authenticated user/operator
-        var counter = await GetDefaultCounterAsync(userId, resolvedStoreId);
-        if (counter != null)
+        var operatorEntity = await _operatorRepository.GetByUserIdAsync(userId);
+        var assignments = operatorEntity == null
+            ? []
+            : (await _counterAssignmentRepository.GetByOperatorAsync(operatorEntity.OperatorId))
+                .Where(a => a.IsActive && !a.IsDeleted &&
+                    (a.ValidFrom == null || a.ValidFrom <= DateTime.UtcNow) &&
+                    (a.ValidTo == null || a.ValidTo >= DateTime.UtcNow) &&
+                    a.CompanyId == resolvedCompanyId && a.StoreId == resolvedStoreId &&
+                    (!a.BranchId.HasValue || a.BranchId.Value == resolvedBranchId) &&
+                    (!counterId.HasValue || a.CounterId == counterId.Value))
+                .OrderByDescending(a => a.IsPrimary)
+                .ThenBy(a => a.AssignmentId)
+                .ToList();
+        var assignment = assignments.FirstOrDefault();
+        var counter = assignment == null ? null : await _counterRepository.GetByIdAsync(assignment.CounterId);
+        if (counter is { IsActive: true, IsDeleted: false } && assignment != null)
         {
             response.Counter = new SaleEntryCounterDto
             {
+                AssignmentId = assignment.AssignmentId,
                 Id = counter.CounterId,
                 Code = counter.CounterCode,
                 Name = counter.CounterName,
@@ -177,7 +241,7 @@ public class SaleEntryContextService : ISaleEntryContextService
         // 6. Load active POS session for the counter
         if (response.Counter != null)
         {
-            var posSession = await GetActivePOSSessionAsync(response.Counter.Id, userId);
+            var posSession = await GetActivePOSSessionAsync(response.Counter.Id, userId, response.Counter.AssignmentId);
             if (posSession != null)
             {
                 response.PosSession = posSession;
@@ -195,6 +259,17 @@ public class SaleEntryContextService : ISaleEntryContextService
 
         try
         {
+            // Only companies in the authenticated user's current data scope are valid.
+            var accessibleCompanies = await _companyRepository.GetAccessibleAsync(
+                _currentUser.UserId, await _dataScopeResolver.GetAllowedCompanyIdsAsync());
+            if (!accessibleCompanies.Any(c => c.Id == request.CompanyId))
+            {
+                response.IsValid = false;
+                response.Code = "UNAUTHORIZED_COMPANY";
+                response.Message = "Company is not accessible to the authenticated user";
+                return response;
+            }
+
             // Validate Company
             var company = await _companyRepository.GetByIdAsync(request.CompanyId);
             if (company == null || company.IsDeleted || !company.IsActive)
@@ -225,6 +300,19 @@ public class SaleEntryContextService : ISaleEntryContextService
                 return response;
             }
 
+            if (request.WarehouseId is > 0)
+            {
+                var availableWarehouses = await _warehouseService.GetPagedAsync(request.CompanyId, request.BranchId, 1, 1000, string.Empty);
+                if (!availableWarehouses.Items.Any(w => w.Id == request.WarehouseId && w.CompanyId == request.CompanyId &&
+                    (w.BranchId == null || w.BranchId == request.BranchId) && w.IsActive && !w.IsBlocked && !w.IsDeleted))
+                {
+                    response.IsValid = false;
+                    response.Code = "INVALID_WAREHOUSE";
+                    response.Message = "Warehouse is invalid or not available for the selected branch";
+                    return response;
+                }
+            }
+
             // Validate Counter
             var counter = await _counterRepository.GetByIdAsync(request.CounterId);
             if (counter == null || counter.IsDeleted || !counter.IsActive || counter.StoreId != request.StoreId)
@@ -232,16 +320,6 @@ public class SaleEntryContextService : ISaleEntryContextService
                 response.IsValid = false;
                 response.Code = "INVALID_COUNTER";
                 response.Message = "Counter is invalid, inactive, or does not belong to selected store";
-                return response;
-            }
-
-            // Validate Counter Assignment for current user
-            var assignment = await _counterAssignmentRepository.GetActiveByCounterAndOperatorAsync(request.CounterId, request.OperatorId);
-            if (assignment == null)
-            {
-                response.IsValid = false;
-                response.Code = "DEFAULT_COUNTER_NOT_ASSIGNED";
-                response.Message = "No active counter assignment found for this operator";
                 return response;
             }
 
@@ -255,12 +333,33 @@ public class SaleEntryContextService : ISaleEntryContextService
                 return response;
             }
 
+            if (operatorEntity.CompanyId != request.CompanyId ||
+                (operatorEntity.BranchId.HasValue && operatorEntity.BranchId.Value != request.BranchId))
+            {
+                response.IsValid = false;
+                response.Code = "OPERATOR_CONTEXT_MISMATCH";
+                response.Message = "Operator is not assigned to the selected company and branch";
+                return response;
+            }
+
             // Verify operator belongs to the current user
             if (operatorEntity.UserId != _currentUser.UserId)
             {
                 response.IsValid = false;
                 response.Code = "UNAUTHORIZED_OPERATOR";
                 response.Message = "Operator does not belong to authenticated user";
+                return response;
+            }
+
+            // Resolve the exact assignment from the authenticated operator. The submitted
+            // operator id is only accepted after ownership has been established above.
+            var assignments = await _counterAssignmentRepository.GetByOperatorAsync(operatorEntity.OperatorId);
+            var assignment = SaleEntryContextRules.FindActiveAssignment(assignments, request, DateTime.UtcNow);
+            if (assignment == null)
+            {
+                response.IsValid = false;
+                response.Code = "UNAUTHORIZED_COUNTER_ASSIGNMENT";
+                response.Message = "The selected counter assignment is not valid for this operator and business context";
                 return response;
             }
 
@@ -290,10 +389,7 @@ public class SaleEntryContextService : ISaleEntryContextService
             }
 
             // Verify session belongs to the correct context
-            if (posSession.CompanyId != request.CompanyId ||
-                posSession.BranchId != request.BranchId ||
-                posSession.StoreId != request.StoreId ||
-                posSession.CounterId != request.CounterId)
+            if (!SaleEntryContextRules.SessionMatchesContext(posSession, request))
             {
                 response.IsValid = false;
                 response.Code = "CONTEXT_MISMATCH";
@@ -307,8 +403,8 @@ public class SaleEntryContextService : ISaleEntryContextService
             response.Message = "Sale entry context validated successfully";
             
             // Generate a temporary context token (in production, use a secure token store)
-            var tokenData = $"{request.CompanyId}|{request.BranchId}|{request.StoreId}|{request.CounterId}|{request.OperatorId}|{request.PosSessionId}|{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
-            response.ContextToken = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(tokenData));
+            var tokenData = $"{request.CompanyId}|{request.BranchId}|{request.StoreId}|{request.CounterId}|{request.OperatorId}|{request.PosSessionId}|{request.AssignmentId}|{request.WarehouseId ?? 0}|{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+            response.ContextToken = _contextTokenProtector.Protect(tokenData);
 
             return response;
         }
@@ -321,26 +417,8 @@ public class SaleEntryContextService : ISaleEntryContextService
         }
     }
 
-    private async Task<Counter?> GetDefaultCounterAsync(int userId, int storeId)
-    {
-        // Get operator for this user
-        var operatorEntity = await _operatorRepository.GetByUserIdAsync(userId);
-        if (operatorEntity == null) return null;
-
-        // Get active counter assignment for this operator
-        var assignments = await _counterAssignmentRepository.GetByOperatorAsync(operatorEntity.OperatorId);
-        var activeAssignment = assignments.FirstOrDefault(a => 
-            a.IsActive && !a.IsDeleted && 
-            (a.ValidFrom == null || a.ValidFrom <= DateTime.UtcNow) &&
-            (a.ValidTo == null || a.ValidTo >= DateTime.UtcNow));
-
-        if (activeAssignment == null) return null;
-
-        // If storeId is specified, verify the assignment matches
-        if (storeId > 0 && activeAssignment.StoreId != storeId) return null;
-
-        return await _counterRepository.GetByIdAsync(activeAssignment.CounterId);
-    }
+    public bool IsContextTokenValid(string? token, SaleEntryContextValidateRequest request)
+        => SaleEntryContextRules.IsContextTokenValid(token, request, _contextTokenProtector, DateTimeOffset.UtcNow);
 
     private async Task<SaleEntryOperatorDto?> GetOperatorAsync(int userId)
     {
@@ -358,7 +436,7 @@ public class SaleEntryContextService : ISaleEntryContextService
         };
     }
 
-    private async Task<SaleEntryPOSSessionDto?> GetActivePOSSessionAsync(int counterId, int userId)
+    private async Task<SaleEntryPOSSessionDto?> GetActivePOSSessionAsync(int counterId, int userId, int assignmentId)
     {
         // Get active session for this counter
         var sessions = await _posSessionRepository.GetActiveByCounterAsync(counterId);
@@ -367,13 +445,8 @@ public class SaleEntryContextService : ISaleEntryContextService
         var sessionOperator = await _operatorRepository.GetByUserIdAsync(userId);
         var activeSession = sessionOperator == null
             ? null
-            : sessions.FirstOrDefault(s => s.OperatorId == sessionOperator.OperatorId);
-
-        if (activeSession == null)
-        {
-            // Fallback: any active session for this counter
-            activeSession = sessions.FirstOrDefault(s => s.Status == 1);
-        }
+            : sessions.FirstOrDefault(s => s.OperatorId == sessionOperator.OperatorId &&
+                s.CounterAssignmentId == assignmentId && s.Status == 1);
 
         if (activeSession == null) return null;
 

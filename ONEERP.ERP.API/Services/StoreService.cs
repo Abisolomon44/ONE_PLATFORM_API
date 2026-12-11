@@ -273,6 +273,7 @@ public class POSSessionService : IPOSSessionService
     private readonly ICompanyRepository _companyRepository;
     private readonly IAuditService _auditService;
     private readonly ICurrentUser _currentUser;
+    private readonly IDataScopeResolver _dataScopeResolver;
 
     public POSSessionService(
         IPOSSessionRepository repository,
@@ -282,7 +283,8 @@ public class POSSessionService : IPOSSessionService
         IOperatorRepository operatorRepository,
         ICompanyRepository companyRepository,
         IAuditService auditService,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        IDataScopeResolver dataScopeResolver)
     {
         _repository = repository;
         _storeRepository = storeRepository;
@@ -292,6 +294,7 @@ public class POSSessionService : IPOSSessionService
         _companyRepository = companyRepository;
         _auditService = auditService;
         _currentUser = currentUser;
+        _dataScopeResolver = dataScopeResolver;
     }
 
     public async Task<PaginatedResult<POSSessionDto>> GetPagedAsync(int companyId, int branchId, int storeId, int status, int pageNumber, int pageSize, string search)
@@ -431,7 +434,7 @@ public class POSSessionService : IPOSSessionService
         if (_currentUser.IsSuperAdmin)
             return store;
 
-        var accessible = await _companyRepository.GetAccessibleAsync(_currentUser.UserId);
+        var accessible = await _companyRepository.GetAccessibleAsync(_currentUser.UserId, await _dataScopeResolver.GetAllowedCompanyIdsAsync());
         if (!accessible.Any(c => c.Id == store.CompanyId))
             throw new DomainException("The selected store is outside your authorized companies.");
 
@@ -442,7 +445,7 @@ public class POSSessionService : IPOSSessionService
     {
         for (var attempt = 0; attempt < 5; attempt++)
         {
-            var candidate = await _repository.GetNextSessionNumberAsync(companyId, onDate);
+            var candidate = await _repository.GetNextSessionNumberAsync(onDate);
             if (await _repository.GetByNumberAsync(candidate) == null)
                 return candidate;
         }

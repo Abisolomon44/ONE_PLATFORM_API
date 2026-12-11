@@ -247,22 +247,22 @@ public class RolePermissionsController : ControllerBase
         => Ok(ApiResponse<IEnumerable<RolePermissionEntryDto>>.Ok(await _service.GetByRoleAsync(roleId)));
 
     [HttpPost]
-    [Permission("role-permissions.manage")]
+    [Permission("role-permission-matrix.manage")]
     public async Task<IActionResult> Assign([FromBody] AssignRolePermissionRequest request)
         => Ok(ApiResponse<RolePermissionEntryDto>.Ok(await _service.AssignAsync(request)));
 
     [HttpPost("bulk")]
-    [Permission("role-permissions.manage")]
+    [Permission("role-permission-matrix.manage")]
     public async Task<IActionResult> BulkAssign([FromBody] BulkAssignRolePermissionRequest request)
         => Ok(ApiResponse<bool>.Ok(await _service.BulkAssignAsync(request)));
 
     [HttpDelete("{id:int}")]
-    [Permission("role-permissions.manage")]
+    [Permission("role-permission-matrix.manage")]
     public async Task<IActionResult> Delete(int id)
         => Ok(ApiResponse<bool>.Ok(await _service.DeleteAsync(id)));
 
     [HttpDelete("role/{roleId:int}")]
-    [Permission("role-permissions.manage")]
+    [Permission("role-permission-matrix.manage")]
     public async Task<IActionResult> DeleteAllForRole(int roleId)
         => Ok(ApiResponse<bool>.Ok(await _service.DeleteAllForRoleAsync(roleId)));
 }

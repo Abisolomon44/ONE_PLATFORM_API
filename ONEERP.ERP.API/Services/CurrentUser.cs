@@ -16,6 +16,7 @@ public interface ICurrentUser
     string TenantCode { get; }
     int CompanyId { get; }
     bool IsSuperAdmin { get; }
+    bool HasRole(string role);
     bool HasPermission(string permission);
     bool HasAnyPermission(params string[] permissions);
 }
@@ -47,6 +48,8 @@ public class CurrentUser : ICurrentUser
     public int CompanyId => int.TryParse(GetClaim(SharedClaimTypes.CompanyId), out var id) ? id : throw new UnauthorizedAccess();
 
     public bool IsSuperAdmin => Principal?.HasClaim(SharedClaimTypes.IsSuperAdmin, "true") ?? false;
+
+    public bool HasRole(string role) => Principal?.IsInRole(role) ?? false;
 
     public bool HasPermission(string permission) => Principal?.HasClaim(SharedClaimTypes.Permission, permission) ?? false;
 

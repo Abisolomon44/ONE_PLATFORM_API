@@ -24,9 +24,10 @@ public class PaymentsController : BaseController
     [HttpGet]
     [Permission(Permissions.PaymentsView)]
     [ProducesResponseType(typeof(ApiResponse<PaginatedResult<PaymentDto>>), 200)]
-    public async Task<IActionResult> GetAll([FromQuery] int page = 1, [FromQuery] int size = 10, [FromQuery] string search = "")
+    public async Task<IActionResult> GetAll([FromQuery] int page = 1, [FromQuery] int size = 10, [FromQuery] string search = "", [FromQuery] DateTime? dateFrom = null, [FromQuery] DateTime? dateTo = null, [FromQuery] string? statusCode = null)
     {
-        var result = await _service.GetPagedAsync(_currentUser.CompanyId, page, size, search);
+        if (dateFrom.HasValue && dateTo.HasValue && dateFrom > dateTo) return BadRequest(ApiResponse.Fail("dateFrom cannot be later than dateTo"));
+        var result = await _service.GetPagedAsync(_currentUser.CompanyId, page, size, search, dateFrom?.Date, dateTo?.Date, statusCode);
         return Ok(ApiResponse<PaginatedResult<PaymentDto>>.Ok(result));
     }
 
@@ -41,6 +42,12 @@ public class PaymentsController : BaseController
     [ProducesResponseType(typeof(ApiResponse<string>), 200)]
     public async Task<IActionResult> NextNumber()
         => Ok(ApiResponse<string>.Ok(await _service.GetNextPaymentNoAsync(_currentUser.CompanyId)));
+
+    [HttpGet("document-lookups")]
+    [Permission(Permissions.PaymentsView)]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<PaymentDocumentLookupDto>>), 200)]
+    public async Task<IActionResult> DocumentLookups([FromQuery] string? documentType = null, [FromQuery] string? search = null, [FromQuery] int page = 1, [FromQuery] int size = 25)
+        => Ok(ApiResponse<IReadOnlyList<PaymentDocumentLookupDto>>.Ok(await _service.GetDocumentLookupsAsync(_currentUser.CompanyId, documentType, search, page, size)));
 
     [HttpGet("{id:long}")]
     [Permission(Permissions.PaymentsView)]

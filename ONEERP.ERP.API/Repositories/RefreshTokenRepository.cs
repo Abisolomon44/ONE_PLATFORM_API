@@ -61,7 +61,11 @@ public class RefreshTokenRepository : TenantRepositoryBase, IRefreshTokenReposit
 
 public interface IAuditLogRepository
 {
-    Task<long> InsertAsync(AuditLog log);
+    /// <summary>
+    /// Appends one audit event. Pass a connection/transaction to make the
+    /// audit row commit or roll back together with the business change.
+    /// </summary>
+    Task<long> InsertAsync(AuditLog log, System.Data.IDbConnection? connection = null, System.Data.IDbTransaction? transaction = null);
     Task<IEnumerable<AuditLog>> GetPagedAsync(int pageNumber, int pageSize);
 }
 
@@ -72,14 +76,30 @@ public class AuditLogRepository : TenantRepositoryBase, IAuditLogRepository
     {
     }
 
-    public async Task<long> InsertAsync(AuditLog log)
+    public async Task<long> InsertAsync(AuditLog log, System.Data.IDbConnection? connection = null, System.Data.IDbTransaction? transaction = null)
     {
-        using var connection = OpenTenant();
-        const string sql = @"
-            INSERT INTO dbo.AuditLogs (EntityName, EntityId, [Action], PerformedBy, OldValues, NewValues, IpAddress)
-            VALUES (@EntityName, @EntityId, @Action, @PerformedBy, @OldValues, @NewValues, @IpAddress);
-            SELECT CAST(SCOPE_IDENTITY() AS bigint);";
-        return await Sql.QuerySingleOrDefaultAsync<long>(connection, sql, log);
+        var conn = connection ?? OpenTenant();
+        var own = connection is null;
+        try
+        {
+            const string sql = @"
+                INSERT INTO dbo.AuditLogs
+                    (EntityName, EntityId, [Action], PerformedBy, PerformedDate,
+                     OldValues, NewValues, IpAddress, TenantId, CompanyId, BranchId,
+                     ActorUserId, ActorDisplayName, EventType, ModuleCode, Outcome,
+                     Reason, RequestId, CorrelationId, Source, ErrorCode, Metadata)
+                VALUES
+                    (@EntityName, @EntityId, @Action, @PerformedBy, @PerformedDate,
+                     @OldValues, @NewValues, @IpAddress, @TenantId, @CompanyId, @BranchId,
+                     @ActorUserId, @ActorDisplayName, @EventType, @ModuleCode, @Outcome,
+                     @Reason, @RequestId, @CorrelationId, @Source, @ErrorCode, @Metadata);
+                SELECT CAST(SCOPE_IDENTITY() AS bigint);";
+            return await Sql.QuerySingleOrDefaultAsync<long>(conn, sql, log, transaction);
+        }
+        finally
+        {
+            if (own) conn.Dispose();
+        }
     }
 
     public async Task<IEnumerable<AuditLog>> GetPagedAsync(int pageNumber, int pageSize)

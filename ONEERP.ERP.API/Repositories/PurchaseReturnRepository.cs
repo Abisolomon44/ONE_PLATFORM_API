@@ -1,5 +1,7 @@
+using System.Data;
 using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.DTOs;
+using ONEERP.Shared.Exceptions;
 
 namespace ONEERP.ERP.API.Repositories;
 
@@ -8,7 +10,7 @@ public interface IPurchaseReturnRepository
     Task<(List<PurchaseReturn> Items, int TotalCount)> GetPagedAsync(long companyId, int pageNumber, int pageSize, string search);
     Task<PurchaseReturn?> GetByIdAsync(long id);
     Task<string> GetNextReturnNoAsync(long companyId);
-    Task<long> InsertAsync(PurchaseReturn entity);
+    Task<long> InsertAsync(PurchaseReturn entity, IDbConnection connection, IDbTransaction transaction);
     Task<bool> UpdateAsync(PurchaseReturn entity);
     Task<bool> DeleteAsync(long id);
     Task<bool> CancelAsync(long id, long userId, string reason);
@@ -106,10 +108,8 @@ public class PurchaseReturnRepository : TenantRepositoryBase, IPurchaseReturnRep
         return $"PRT-{DateTime.UtcNow:yyyy}-{(count + 1):D5}";
     }
 
-    public async Task<long> InsertAsync(PurchaseReturn entity)
+    public async Task<long> InsertAsync(PurchaseReturn entity, IDbConnection connection, IDbTransaction tx)
     {
-        using var connection = OpenTenant();
-        using var tx = connection.BeginTransaction();
         try
         {
             const string sqlH = @"
@@ -150,20 +150,21 @@ public class PurchaseReturnRepository : TenantRepositoryBase, IPurchaseReturnRep
                         @SGSTAmount, @IGSTRate, @IGSTAmount, @CESSRate, @CESSAmount, @LineTotal
                     );
                     SELECT CAST(SCOPE_IDENTITY() AS bigint);";
-                await Sql.QuerySingleOrDefaultAsync<long>(connection, sqlI, item, tx);
+                item.PurchaseReturnItemId = await Sql.QuerySingleOrDefaultAsync<long>(connection, sqlI, item, tx);
 
                 const string stockTx = @"
                     INSERT INTO dbo.StockTransaction
                     (
                         CompanyId, BranchId, WarehouseId, ProductId, UnitId, TransactionType, ReferenceType,
-                        ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID
+                        ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID,
+                        SourceLineId, PostingPurpose, PostingGeneration, PostingLeg
                     )
                     VALUES
                     (
                         @CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitId, 'OUT', 'PURCHASE_RETURN',
                         @ReferenceId, 0, @QuantityOut, @Rate,
                         (SELECT ISNULL(Quantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND WarehouseId=@WarehouseId AND ProductId=@ProductId AND UnitId=@UnitId),
-                        @TransactionDate, @Remarks, @CreatedByUserID
+                        @TransactionDate, @Remarks, @CreatedByUserID, @SourceLineId, 'POSTED', 1, 1
                     );";
                 await Sql.ExecuteAsync(connection, stockTx, new
                 {
@@ -173,6 +174,7 @@ public class PurchaseReturnRepository : TenantRepositoryBase, IPurchaseReturnRep
                     item.ProductId,
                     item.UnitId,
                     ReferenceId = id,
+                    SourceLineId = item.PurchaseReturnItemId,
                     QuantityOut = item.ReturnQuantity,
                     Rate = item.PurchaseRate,
                     TransactionDate = entity.ReturnDate,
@@ -197,7 +199,6 @@ public class PurchaseReturnRepository : TenantRepositoryBase, IPurchaseReturnRep
                 }, tx);
             }
 
-            tx.Commit();
             return id;
         }
         catch
@@ -338,8 +339,12 @@ public class PurchaseReturnRepository : TenantRepositoryBase, IPurchaseReturnRep
         try
         {
             var header = await Sql.QuerySingleOrDefaultAsync<PurchaseReturn>(connection,
-                "SELECT * FROM dbo.PurchaseReturn WHERE PurchaseReturnId = @id", new { id }, tx);
+                "SELECT * FROM dbo.PurchaseReturn WITH (UPDLOCK, HOLDLOCK) WHERE PurchaseReturnId = @id", new { id }, tx);
             if (header == null) return false;
+            var postedId = await Sql.QuerySingleOrDefaultAsync<long>(connection,
+                "SELECT ISNULL(StatusId,0) FROM dbo.[Status] WHERE Code='POSTED'", null, tx);
+            if (postedId == 0 || header.StatusID != postedId)
+                throw new DomainException("Only a POSTED purchase return can be cancelled.", 409);
             var items = (await Sql.QueryAsync<PurchaseReturnItem>(connection,
                 "SELECT * FROM dbo.PurchaseReturnItem WHERE PurchaseReturnId = @id", new { id }, tx)).ToList();
             // Reverse stock (goods come back).
@@ -375,19 +380,25 @@ public class PurchaseReturnRepository : TenantRepositoryBase, IPurchaseReturnRep
         try
         {
             var header = await Sql.QuerySingleOrDefaultAsync<PurchaseReturn>(connection,
-                "SELECT * FROM dbo.PurchaseReturn WHERE PurchaseReturnId = @id", new { id }, tx);
+                "SELECT * FROM dbo.PurchaseReturn WITH (UPDLOCK, HOLDLOCK) WHERE PurchaseReturnId = @id", new { id }, tx);
             if (header == null) return false;
+            var postedId = await Sql.QuerySingleOrDefaultAsync<long>(connection,
+                "SELECT ISNULL(StatusId, 0) FROM dbo.[Status] WHERE Code = 'POSTED'", null, tx);
+            if (postedId == 0 || header.StatusID != postedId)
+                throw new DomainException("Only a POSTED purchase return can be cancelled.", 409);
             var items = (await Sql.QueryAsync<PurchaseReturnItem>(connection,
                 "SELECT * FROM dbo.PurchaseReturnItem WHERE PurchaseReturnId = @id", new { id }, tx)).ToList();
             var cancelledId = await Sql.QuerySingleOrDefaultAsync<long>(connection,
                 "SELECT ISNULL(StatusId, 0) FROM dbo.[Status] WHERE Code = 'CANCELLED'", null, tx);
 
-            await Sql.ExecuteAsync(connection,
+            var changed = await Sql.ExecuteAsync(connection,
                 @"UPDATE dbo.PurchaseReturn SET StatusID = @sid, CancelledByUserID = @uid,
                   CancelledAt = SYSUTCDATETIME(), CancellationReason = @reason,
                   UpdatedByUserID = @uid, UpdatedAt = SYSUTCDATETIME()
-                  WHERE PurchaseReturnId = @id",
-                new { sid = cancelledId, uid = userId, reason, id }, tx);
+                  WHERE PurchaseReturnId = @id AND StatusID = @postedId",
+                new { sid = cancelledId, uid = userId, reason, id, postedId }, tx);
+            if (changed != 1)
+                throw new DomainException("Purchase return changed while it was being cancelled.", 409);
 
             // Reverse stock (goods come back) + reversal IN transaction.
             foreach (var item in items)

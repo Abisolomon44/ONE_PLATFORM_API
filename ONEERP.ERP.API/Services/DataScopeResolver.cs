@@ -40,7 +40,18 @@ public class DataScopeResolver : IDataScopeResolver
 
     public async Task<IReadOnlyCollection<int>?> GetAllowedCompanyIdsAsync()
     {
-        if (_currentUser.IsSuperAdmin)
+        // A tenant Administrator manages the tenant's Company Master.  Company
+        // scope must therefore be tenant-wide; otherwise the fallback below
+        // limits the list to the administrator's login company and a newly
+        // created company is saved successfully but immediately disappears
+        // from the list (and cannot be opened for edit).
+        // Scope administrators must be able to see every tenant company while
+        // configuring a role's scope; otherwise the selector is limited to the
+        // operator's current company and new companies cannot be assigned.
+        if (_currentUser.IsSuperAdmin
+            || _currentUser.HasRole("SuperAdmin")
+            || _currentUser.HasRole("Administrator")
+            || _currentUser.HasPermission("data-scopes.manage"))
             return null;
 
         var resolved = await GetResolvedAsync();

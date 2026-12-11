@@ -359,8 +359,11 @@ public class ProductsController : BaseController
 
     private async Task<long> ResolveCompanyIdAsync(long requestedCompanyId)
     {
+        if (requestedCompanyId < 0)
+            throw new ONEERP.Shared.Exceptions.UnauthorizedAccess("You do not have access to the selected company.");
         var companyIdResolved = requestedCompanyId > 0 ? requestedCompanyId : _currentUser.CompanyId;
-        if (!await _dataScopeResolver.CanAccessCompanyAsync((int)companyIdResolved))
+        if (companyIdResolved <= 0 || companyIdResolved > int.MaxValue ||
+            !await _dataScopeResolver.CanAccessCompanyAsync((int)companyIdResolved))
             throw new ONEERP.Shared.Exceptions.UnauthorizedAccess("You do not have access to the selected company.");
         return companyIdResolved;
     }
@@ -386,9 +389,10 @@ public class ProductsController : BaseController
     [HttpGet("{id:int}")]
     [Permission(Permissions.ProductsView)]
     [ProducesResponseType(typeof(ApiResponse<ProductDto>), 200)]
-    public async Task<IActionResult> GetById(long id)
+    public async Task<IActionResult> GetById(long id, [FromQuery] long? companyId = null)
     {
-        var result = await _service.GetByIdAsync(id);
+        var resolvedCompanyId = await ResolveCompanyIdAsync(companyId ?? _currentUser.CompanyId);
+        var result = await _service.GetByIdAsync(id, resolvedCompanyId);
         return Ok(ApiResponse<ProductDto>.Ok(result));
     }
 

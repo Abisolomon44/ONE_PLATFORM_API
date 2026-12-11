@@ -13,12 +13,13 @@ public interface ISalesRepository
     Task<List<PaymentAllocationDto>> GetAllocationsAsync(long salesInvoiceId);
     Task<List<StockTransaction>> GetStockTransactionsAsync(long salesInvoiceId);
     Task<string> GetNextSalesNoAsync(long companyId);
-    Task<long> InsertAsync(SalesInvoice entity, List<CreateSalesPaymentInput>? payments);
+    Task<long> InsertAsync(SalesInvoice entity, List<CreateSalesPaymentInput>? payments, IDbConnection connection, IDbTransaction transaction);
     Task<bool> UpdateAsync(SalesInvoice entity);
     Task<bool> DeleteAsync(long id);
     Task<bool> CancelAsync(long id, long userId, string reason);
     Task<bool> ReplacePaymentsAsync(long id, List<CreateSalesPaymentInput> payments, decimal grandTotal, long userId);
     Task<long> InsertRefundPaymentAsync(Payment payment);
+    Task<long> InsertRefundPaymentAsync(Payment payment, IDbConnection connection, IDbTransaction transaction);
     Task<Payment?> GetPaymentByIdAsync(long id);
     Task<List<ProductStockDto>> GetStockAvailabilityAsync(long companyId, long productId);
     Task<List<SalesProductSearchDto>> SearchProductsAsync(long companyId, long branchId, long warehouseId, long? priceListId, string search, int size, bool includeOutOfStock);
@@ -148,10 +149,8 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
         return $"SIN-{DateTime.UtcNow:yyyy}-{(count + 1):D5}";
     }
 
-    public async Task<long> InsertAsync(SalesInvoice entity, List<CreateSalesPaymentInput>? payments)
+    public async Task<long> InsertAsync(SalesInvoice entity, List<CreateSalesPaymentInput>? payments, IDbConnection connection, IDbTransaction tx)
     {
-        using var connection = OpenTenant();
-        using var tx = connection.BeginTransaction();
         try
         {
             const string sqlH = @"
@@ -198,7 +197,7 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
                         @CGSTAmount, @SGSTAmount, @IGSTAmount, @CESSAmount, @LineTotal, @Remarks
                     );
                     SELECT CAST(SCOPE_IDENTITY() AS bigint);";
-                await Sql.QuerySingleOrDefaultAsync<long>(connection, sqlI, item, tx);
+                item.SalesInvoiceItemId = await Sql.QuerySingleOrDefaultAsync<long>(connection, sqlI, item, tx);
 
                 await UpdateStockAsync(connection, tx, entity, item);
             }
@@ -257,7 +256,6 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
                     new { paid = totalPaid, bal = entity.GrandTotal - totalPaid, id }, tx);
             }
 
-            tx.Commit();
             return id;
         }
         catch
@@ -298,14 +296,15 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
             INSERT INTO dbo.StockTransaction
             (
                 CompanyId, BranchId, WarehouseId, ProductId, UnitId, TransactionType, ReferenceType,
-                ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID
+                ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID,
+                SourceLineId, PostingPurpose, PostingGeneration, PostingLeg
             )
             VALUES
             (
                 @CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitId, 'OUT', 'SALES',
                 @ReferenceId, 0, @QuantityOut, @Rate,
                 (SELECT ISNULL(AvailableQuantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND WarehouseId=@WarehouseId AND ProductId=@ProductId AND UnitId=@UnitId),
-                @TransactionDate, @Remarks, @CreatedByUserID
+                @TransactionDate, @Remarks, @CreatedByUserID, @SourceLineId, 'POSTED', 1, 1
             );";
         await Sql.ExecuteAsync(connection, stockTx, new
         {
@@ -315,6 +314,7 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
             item.ProductId,
             item.UnitID,
             ReferenceId = entity.SalesInvoiceId,
+            SourceLineId = item.SalesInvoiceItemId,
             QuantityOut = item.Quantity,
             Rate = item.Rate,
             TransactionDate = entity.InvoiceDate,
@@ -458,7 +458,7 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
         try
         {
             var header = await Sql.QuerySingleOrDefaultAsync<SalesInvoice>(
-                connection, "SELECT * FROM dbo.SalesInvoice WHERE SalesInvoiceId = @id", new { id }, tx);
+                connection, "SELECT * FROM dbo.SalesInvoice WITH (UPDLOCK, HOLDLOCK) WHERE SalesInvoiceId = @id", new { id }, tx);
             if (header == null) return false;
 
             await ReverseStockAsync(connection, tx, header, $"Stock reversal for deleted sales {header.SalesInvoiceNo}");
@@ -531,6 +531,13 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
                   FROM dbo.PriceListDetails AS d
                   WHERE @priceListId IS NOT NULL
                     AND d.PriceListId = @priceListId
+                    AND d.PriceTypeId = (
+                        SELECT pl.PriceTypeId
+                        FROM dbo.PriceLists AS pl
+                        WHERE pl.PriceListId = @priceListId
+                          AND pl.CompanyId = @companyId
+                          AND pl.IsActive = 1
+                    )
                     AND d.ProductId = p.Id
                     AND d.IsActive = 1
                     AND (d.UnitId IS NULL OR d.UnitId = p.UOMId)
@@ -566,45 +573,60 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
             if (!string.Equals(header.InvoiceStatus, "POSTED", StringComparison.OrdinalIgnoreCase))
                 throw new DomainException($"Only posted invoices can be cancelled (current status: {header.InvoiceStatus}).");
 
-            var items = await GetItemsAsync(id);
-            foreach (var item in items)
+            var movements = (await Sql.QueryAsync<StockTransaction>(connection,
+                @"SELECT st.* FROM dbo.StockTransaction st WITH (UPDLOCK, HOLDLOCK)
+                  WHERE st.ReferenceType = 'SALES' AND st.ReferenceId = @id AND st.TransactionType = 'OUT'
+                    AND NOT EXISTS (SELECT 1 FROM dbo.StockTransaction rev WHERE rev.ReversalOfStockTransactionId = st.StockTransactionId)
+                  ORDER BY st.StockTransactionId", new { id }, tx)).ToList();
+            if (movements.Count == 0)
+                throw new DomainException("Sales invoice has no unreversed stock posting to cancel.");
+
+            foreach (var movement in movements)
             {
+                var delta = movement.QuantityOut - movement.QuantityIn;
+                await Sql.ExecuteAsync(connection,
+                    @"UPDATE dbo.Stock SET Quantity = Quantity + @delta, AvailableQuantity = AvailableQuantity + @delta,
+                      UpdatedAt = SYSUTCDATETIME()
+                      WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND WarehouseId=@WarehouseId
+                        AND ProductId=@ProductId AND UnitId=@UnitId",
+                    new
+                    {
+                        movement.CompanyId, movement.BranchId, movement.WarehouseId,
+                        movement.ProductId, movement.UnitId, delta
+                    }, tx);
                 await Sql.ExecuteAsync(connection,
                     @"INSERT INTO dbo.StockTransaction
                       (CompanyId, BranchId, WarehouseId, ProductId, UnitId, TransactionType, ReferenceType,
-                       ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID)
-                      VALUES (@CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitID, 'IN', 'SALES_CANCEL',
-                       @ReferenceId, @QuantityIn, 0, @Rate,
-                       (SELECT ISNULL(Quantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId
-                         AND WarehouseId=@WarehouseId AND ProductId=@ProductId AND UnitId=@UnitID),
-                       SYSUTCDATETIME(), @Remarks, @userId)",
+                       ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID,
+                       SourceLineId, PostingPurpose, PostingGeneration, PostingLeg, ReversalOfStockTransactionId)
+                      VALUES (@CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitId, 'IN', 'SALES_CANCEL',
+                       @ReferenceId, @QuantityIn, @QuantityOut, @Rate,
+                       (SELECT ISNULL(AvailableQuantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId
+                         AND WarehouseId=@WarehouseId AND ProductId=@ProductId AND UnitId=@UnitId),
+                       SYSUTCDATETIME(), @Remarks, @userId, @SourceLineId, @PostingPurpose, @PostingGeneration, @PostingLeg, @OriginalId)",
                     new
                     {
-                        header.CompanyId,
-                        header.BranchId,
-                        header.WarehouseId,
-                        item.ProductId,
-                        item.UnitID,
+                        movement.CompanyId, movement.BranchId, movement.WarehouseId, movement.ProductId, movement.UnitId,
                         ReferenceId = id,
-                        QuantityIn = item.Quantity,
-                        Rate = item.Rate,
+                        QuantityIn = movement.QuantityOut,
+                        QuantityOut = movement.QuantityIn,
+                        movement.Rate,
                         Remarks = $"Sales cancel {header.SalesInvoiceNo}",
-                        userId
+                        userId,
+                        movement.SourceLineId,
+                        PostingPurpose = movement.SourceLineId is null ? null : "REVERSAL",
+                        PostingGeneration = movement.SourceLineId is null ? (int?)null : movement.PostingGeneration ?? 1,
+                        PostingLeg = movement.SourceLineId is null ? (int?)null : movement.PostingLeg ?? 1,
+                        OriginalId = movement.StockTransactionId
                     }, tx);
-
-                await Sql.ExecuteAsync(connection,
-                    @"UPDATE dbo.Stock SET Quantity = Quantity + @qty, AvailableQuantity = AvailableQuantity + @qty,
-                      UpdatedAt = SYSUTCDATETIME()
-                      WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND WarehouseId=@WarehouseId
-                        AND ProductId=@ProductId AND UnitId=@UnitID",
-                    new { header.CompanyId, header.BranchId, header.WarehouseId, item.ProductId, item.UnitID, qty = item.Quantity }, tx);
             }
 
-            await Sql.ExecuteAsync(connection,
+            var changed = await Sql.ExecuteAsync(connection,
                 @"UPDATE dbo.SalesInvoice SET InvoiceStatus = 'CANCELLED', Remarks = COALESCE(NULLIF(@reason, ''), Remarks),
                   UpdatedByUserID = @userId, UpdatedAt = SYSUTCDATETIME()
-                  WHERE SalesInvoiceId = @id",
+                  WHERE SalesInvoiceId = @id AND InvoiceStatus = 'POSTED'",
                 new { id, reason, userId }, tx);
+            if (changed != 1) throw new DomainException("Sales invoice is no longer in a cancellable state.");
 
             tx.Commit();
             return true;
@@ -705,6 +727,21 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
         using var tx = connection.BeginTransaction();
         try
         {
+            var id = await InsertRefundPaymentAsync(payment, connection, tx);
+            tx.Commit();
+            return id;
+        }
+        catch
+        {
+            tx.Rollback();
+            throw;
+        }
+    }
+
+    public async Task<long> InsertRefundPaymentAsync(Payment payment, IDbConnection connection, IDbTransaction tx)
+    {
+        try
+        {
             const string sqlP = @"
                 INSERT INTO dbo.Payment
                 (
@@ -730,7 +767,6 @@ public class SalesRepository : TenantRepositoryBase, ISalesRepository
                 AllocatedAmount = payment.Amount
             }, tx);
 
-            tx.Commit();
             return paymentId;
         }
         catch

@@ -11,7 +11,7 @@ namespace ONEERP.ERP.API.Services;
 
 public interface ITokenService
 {
-    string GenerateAccessToken(User user, TenantSession tenant, IEnumerable<Role> roles, IEnumerable<string> permissions);
+    string GenerateAccessToken(User user, TenantSession tenant, IEnumerable<Role> roles, IEnumerable<string> permissions, int? companyId = null);
     string GenerateRefreshToken();
 }
 
@@ -24,7 +24,7 @@ public class TokenService : ITokenService
         _configuration = configuration;
     }
 
-    public string GenerateAccessToken(User user, TenantSession tenant, IEnumerable<Role> roles, IEnumerable<string> permissions)
+    public string GenerateAccessToken(User user, TenantSession tenant, IEnumerable<Role> roles, IEnumerable<string> permissions, int? companyId = null)
     {
         var jwt = _configuration.GetSection("Jwt");
         var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt["Key"]!));
@@ -39,7 +39,7 @@ public class TokenService : ITokenService
             new(ClaimTypes.Email, user.Email),
             new(SharedClaimTypes.TenantId, tenant.TenantId.ToString()),
             new(SharedClaimTypes.TenantCode, tenant.TenantCode),
-            new(SharedClaimTypes.CompanyId, user.CompanyId.ToString()),
+            new(SharedClaimTypes.CompanyId, (companyId ?? user.CompanyId).ToString()),
             new(SharedClaimTypes.IsSuperAdmin, user.IsSuperAdmin.ToString().ToLower()),
             new(SharedClaimTypes.RoleId, roleList.FirstOrDefault()?.RoleId.ToString() ?? "0"),
             new(SharedClaimTypes.PermissionVersion, "1")

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication;
 using SharedClaimTypes = ONEERP.Shared.Constants.ClaimTypes;
 using ONEERP.ERP.API.Data;
 using ONEERP.ERP.API.Repositories;
+using ONEERP.Shared.Exceptions;
 
 namespace ONEERP.ERP.API.Security;
 
@@ -47,11 +48,19 @@ public class PermissionClaimsTransformation : IClaimsTransformation
         if (string.IsNullOrWhiteSpace(tenantCode))
             return principal;
 
-        // TenantContextMiddleware normally populates TenantAccessor, but it runs
-        // after authentication. Resolve it here from the JWT claim so the role
-        // repository can open the tenant database.
-        _tenant.TenantCode = tenantCode;
-        _tenant.ConnectionString = await _resolver.GetConnectionStringAsync(tenantCode);
+        // Authentication runs before TenantContextMiddleware. Check the live
+        // platform record before reading permissions from a tenant database;
+        // the middleware will return 401 if that tenant was deleted or disabled.
+        try
+        {
+            var tenant = await _resolver.ResolveTenantAsync(tenantCode);
+            _tenant.TenantCode = tenant.TenantCode;
+            _tenant.ConnectionString = tenant.ConnectionString;
+        }
+        catch (DomainException)
+        {
+            return principal;
+        }
 
         var userIdRaw = principal.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
         if (!int.TryParse(userIdRaw, out var userId))

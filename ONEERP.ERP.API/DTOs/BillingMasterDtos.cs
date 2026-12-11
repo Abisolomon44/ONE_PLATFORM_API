@@ -44,9 +44,9 @@ public class UnitConversionDto
 
 /* ---------------- Barcodes (company) ---------------- */
 
-public record CreateBarcodeRequest(string Barcode, long ProductId, long? UnitId = null, string? BarcodeType = null, bool IsPrimary = false);
+public record CreateBarcodeRequest(string Barcode, long ProductId, long? UnitId = null, string? BarcodeType = null, bool IsPrimary = false, long? ProductVariantId = null, string? BarcodeSource = null);
 
-public record UpdateBarcodeRequest(string Barcode, long ProductId, long? UnitId, string? BarcodeType, bool IsPrimary, bool IsActive);
+public record UpdateBarcodeRequest(string Barcode, long ProductId, long? UnitId, string? BarcodeType, bool IsPrimary, bool IsActive, long? ProductVariantId = null, string? BarcodeSource = null);
 
 public class BarcodeDto
 {
@@ -54,10 +54,12 @@ public class BarcodeDto
     public long CompanyId { get; set; }
     public string Barcode { get; set; } = string.Empty;
     public long ProductId { get; set; }
+    public long? ProductVariantId { get; set; }
     public string? ProductName { get; set; }
     public long? UnitId { get; set; }
     public string? UnitName { get; set; }
     public string? BarcodeType { get; set; }
+    public string? BarcodeSource { get; set; }
     public bool IsPrimary { get; set; }
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }

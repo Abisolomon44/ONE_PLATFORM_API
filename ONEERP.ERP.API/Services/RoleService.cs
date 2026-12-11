@@ -42,6 +42,7 @@ public class RoleService : IRoleService
             ("Business Types", new[] { "business-types.view", "business-types.manage" }),
             ("Industry Types", new[] { "industry-types.view", "industry-types.manage" }),
             ("Company Groups", new[] { "company-groups.view", "company-groups.manage" }),
+            ("Business Categories", new[] { "business-categories.view", "business-categories.manage" }),
             ("Locations", new[] { "locations.view", "locations.create", "locations.edit", "locations.delete" }),
             ("Languages", new[] { "languages.view", "languages.manage" }),
             ("Time Zones", new[] { "timezones.view", "timezones.manage" }),

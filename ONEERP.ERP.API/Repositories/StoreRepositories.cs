@@ -326,7 +326,7 @@ public interface IPOSSessionRepository
         Task<bool> UpdateAsync(POSSession session, byte[]? expectedVersion, IDbConnection? connection = null, IDbTransaction? transaction = null);
         Task<bool> SoftDeleteAsync(long id, int updatedBy, IDbConnection? connection = null, IDbTransaction? transaction = null);
         Task<IEnumerable<POSSession>> GetActiveByCounterAsync(int counterId);
-        Task<string> GetNextSessionNumberAsync(int companyId, DateTime onDate);
+        Task<string> GetNextSessionNumberAsync(DateTime onDate);
         Task<decimal> GetExpectedClosingCashAsync(long sessionId);
     }
 
@@ -450,17 +450,21 @@ public class POSSessionRepository : TenantRepositoryBase, IPOSSessionRepository
     }
 
     /// <summary>
-    /// Session numbers are sequential per company per day: POS-20260927-001.
+    /// Session numbers are sequential per tenant per day: POS-20260927-001.
+    /// POSSessions.SessionNumber has a tenant-wide unique index, so allocation
+    /// must consider every company in the tenant. Parse the complete numeric
+    /// suffix so both existing three-digit values and values above 999 count.
     /// </summary>
-    public async Task<string> GetNextSessionNumberAsync(int companyId, DateTime onDate)
+    public async Task<string> GetNextSessionNumberAsync(DateTime onDate)
     {
         using var connection = OpenTenant();
         var prefix = $"POS-{onDate:yyyyMMdd}-";
         var next = await Sql.ExecuteScalarAsync<int>(connection, @"
-            SELECT ISNULL(MAX(TRY_CAST(RIGHT(SessionNumber, 4) AS INT)), 0) + 1
+            SELECT ISNULL(MAX(TRY_CONVERT(INT, SUBSTRING(SessionNumber, LEN(@prefix) + 1, 20))), 0) + 1
             FROM dbo.POSSessions
-            WHERE CompanyId = @companyId AND SessionNumber LIKE @prefix + '[0-9][0-9][0-9][0-9]'",
-            new { companyId, prefix });
+            WHERE SessionNumber LIKE @prefix + '%'
+              AND TRY_CONVERT(INT, SUBSTRING(SessionNumber, LEN(@prefix) + 1, 20)) IS NOT NULL",
+            new { prefix });
         return $"{prefix}{next:D3}";
     }
 

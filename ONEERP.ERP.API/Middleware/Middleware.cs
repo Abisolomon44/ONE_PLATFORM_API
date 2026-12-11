@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Finbuckle.MultiTenant.Abstractions;
+using ONEERP.ERP.API.Data;
 using ONEERP.Shared.Exceptions;
 using ONEERP.Shared.Models;
 
@@ -56,8 +58,8 @@ public class GlobalExceptionMiddleware
 }
 
 /// <summary>
-/// Populates the tenant context for each request from the X-Tenant-Code header
-/// (or the tenant_code claim of the authenticated user).
+/// Copies the Finbuckle-resolved tenant into the existing Dapper tenant accessor.
+/// The tenant is selected from the validated access token, never a request header.
 /// </summary>
 public class TenantContextMiddleware
 {
@@ -68,17 +70,49 @@ public class TenantContextMiddleware
         _next = next;
     }
 
-    public async Task InvokeAsync(HttpContext context, TenantAccessor accessor, ITenantConnectionResolver resolver)
+    public async Task InvokeAsync(HttpContext context, TenantAccessor accessor,
+        IMultiTenantContextAccessor<OneErpTenantInfo> tenantContext)
     {
-        var tenantCode = context.Request.Headers["X-Tenant-Code"].FirstOrDefault();
+        var authenticated = context.User.Identity?.IsAuthenticated == true;
+        var claimedTenant = authenticated
+            ? context.User.FindFirst(ONEERP.Shared.Constants.ClaimTypes.TenantCode)?.Value
+            : null;
+        var headerTenant = context.Request.Headers["X-Tenant-Code"].FirstOrDefault();
 
-        if (string.IsNullOrWhiteSpace(tenantCode) && context.User.Identity?.IsAuthenticated == true)
-            tenantCode = context.User.FindFirst(ONEERP.Shared.Constants.ClaimTypes.TenantCode)?.Value;
-
-        if (!string.IsNullOrWhiteSpace(tenantCode))
+        // A caller cannot redirect authenticated data access with a header.
+        if (authenticated && !string.IsNullOrWhiteSpace(claimedTenant))
         {
-            accessor.TenantCode = tenantCode.Trim();
-            accessor.ConnectionString = await resolver.GetConnectionStringAsync(tenantCode);
+            if (!string.IsNullOrWhiteSpace(headerTenant) &&
+                !string.Equals(headerTenant.Trim(), claimedTenant.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await context.Response.WriteAsJsonAsync(new { Success = false, Message = "Tenant context does not match the authenticated account." });
+                return;
+            }
+        }
+
+        if (authenticated && string.IsNullOrWhiteSpace(claimedTenant))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(ApiResponse.Fail("Session expired. Please sign in again."));
+            return;
+        }
+
+        if (authenticated)
+        {
+            var tenant = tenantContext.MultiTenantContext?.TenantInfo;
+            if (tenant is null || string.IsNullOrWhiteSpace(tenant.Identifier) ||
+                string.IsNullOrWhiteSpace(tenant.ConnectionString) ||
+                !string.Equals(tenant.Identifier, claimedTenant,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(ApiResponse.Fail("Session expired. Please sign in again."));
+                return;
+            }
+
+            accessor.TenantCode = tenant.Identifier;
+            accessor.ConnectionString = tenant.ConnectionString;
         }
 
         await _next(context);

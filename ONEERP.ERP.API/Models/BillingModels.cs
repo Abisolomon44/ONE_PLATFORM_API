@@ -30,6 +30,11 @@ public class Stock
     public long? CategoryId { get; set; }
     public string CategoryName { get; set; } = string.Empty;
     public string UnitName { get; set; } = string.Empty;
+    public string BranchName { get; set; } = string.Empty;
+    public string WarehouseName { get; set; } = string.Empty;
+    public decimal? ReorderLevel { get; set; }
+    public decimal StockValue => Quantity * AverageCost;
+    public string StockStatus => ReorderLevel.HasValue && AvailableQuantity <= ReorderLevel.Value ? "LOW" : "OK";
 }
 
 public class StockTransaction
@@ -51,6 +56,17 @@ public class StockTransaction
     public string? Remarks { get; set; }
     public long CreatedByUserID { get; set; }
     public DateTime CreatedAt { get; set; }
+    public long? SourceLineId { get; set; }
+    public string? PostingPurpose { get; set; }
+    public int? PostingGeneration { get; set; }
+    public int? PostingLeg { get; set; }
+    public long? ReversalOfStockTransactionId { get; set; }
+    public string CompanyName { get; set; } = string.Empty;
+    public string BranchName { get; set; } = string.Empty;
+    public string WarehouseName { get; set; } = string.Empty;
+    public string ProductCode { get; set; } = string.Empty;
+    public string ProductName { get; set; } = string.Empty;
+    public string UnitName { get; set; } = string.Empty;
 }
 
 public class PurchaseReturn

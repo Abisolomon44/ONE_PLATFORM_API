@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 using ONEERP.ERP.API.DTOs;
 using ONEERP.ERP.API.Repositories;
 using ONEERP.ERP.API.Security;
@@ -16,12 +17,16 @@ public class SalesReturnsController : BaseController
     private readonly ISalesReturnService _service;
     private readonly IIdempotencyService _idempotency;
     private readonly ICurrentUser _currentUser;
+    private readonly INotificationPublisher _notifications;
 
-    public SalesReturnsController(ISalesReturnService service, IIdempotencyService idempotency, ICurrentUser currentUser)
+    public SalesReturnsController(
+        ISalesReturnService service, IIdempotencyService idempotency,
+        ICurrentUser currentUser, INotificationPublisher notifications)
     {
         _service = service;
         _idempotency = idempotency;
         _currentUser = currentUser;
+        _notifications = notifications;
     }
 
     [HttpGet]
@@ -53,18 +58,46 @@ public class SalesReturnsController : BaseController
     {
         const string endpoint = "POST /api/sales-returns";
         var key = Request.Headers["X-Idempotency-Key"].FirstOrDefault();
-        var replay = await _idempotency.TryBeginAsync(_currentUser.CompanyId, endpoint, key ?? string.Empty);
-        if (replay.HasValue)
+        var requestHash = IdempotencyPayloadHasher.Compute(request);
+        SalesReturnDto? createdReturn = null;
+        IdempotencyExecutionResult execution;
+        try
         {
-            var existing = await _service.GetByIdAsync(replay.Value);
-            if (existing != null)
-                return Ok(ApiResponse<SalesReturnDto>.Ok(existing, "Sales return already created (idempotent replay)"));
+            execution = await _idempotency.ExecuteCreateAsync(_currentUser.CompanyId, endpoint, key, requestHash,
+                async (connection, transaction) =>
+                {
+                    var created = await _service.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request, connection, transaction);
+                    createdReturn = created;
+                    return IdempotencyResponseSnapshot.Success(created.SalesReturnId, "SalesReturn",
+                        ApiResponse<SalesReturnDto>.Ok(created, "Sales return created successfully"));
+                });
+        }
+        catch (IdempotencyInProgressException)
+        {
+            return Conflict(ApiResponse<SalesReturnDto>.Fail("A request with this X-Idempotency-Key is still processing. Retry shortly."));
         }
 
-        var created = await _service.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request);
-        if (!string.IsNullOrWhiteSpace(key))
-            await _idempotency.CompleteAsync(_currentUser.CompanyId, endpoint, key, created.SalesReturnId);
-        return Ok(ApiResponse<SalesReturnDto>.Ok(created, "Sales return created successfully"));
+        // Committed above; a replay must not re-announce the same return.
+        if (!execution.Replayed && !execution.Conflict && createdReturn is not null)
+        {
+            await _notifications.PublishAsync(NotificationFactory.SalesReturnCompleted(
+                createdReturn.CompanyId, createdReturn.BranchId, createdReturn.SalesReturnId,
+                createdReturn.ReturnNumber, createdReturn.RefundAmount));
+        }
+
+        if (execution.Conflict)
+            return Conflict(ApiResponse<SalesReturnDto>.Fail("This X-Idempotency-Key was already used with a different request."));
+        if (execution.Body is not null)
+            return IdempotencyResponseSnapshot.Replay(execution);
+        if (execution.LegacyReferenceId is long priorId)
+        {
+            var existing = await _service.GetByIdAsync(priorId);
+            if (existing != null)
+                return Ok(ApiResponse<SalesReturnDto>.Ok(existing, "Sales return already created (idempotent replay)"));
+            return NotFound(ApiResponse<SalesReturnDto>.Fail("The idempotent sales-return result is not available."));
+        }
+
+        return Conflict(ApiResponse<SalesReturnDto>.Fail("The prior idempotency result is incomplete and requires reconciliation."));
     }
 
     [HttpPut("{id:long}")]

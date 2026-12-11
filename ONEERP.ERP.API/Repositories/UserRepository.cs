@@ -126,7 +126,8 @@ public class UserRepository : TenantRepositoryBase, IUserRepository
                     Status = @Status,
                     ModifiedBy = @ModifiedBy,
                     ModifiedDate = SYSUTCDATETIME()
-                WHERE UserId = @UserId;";
+                WHERE UserId = @UserId
+                  AND (@ConcurrencyVersion IS NULL OR ConcurrencyVersion = @ConcurrencyVersion);";
             return await Sql.ExecuteAsync(conn, sql, user, transaction) > 0;
         }
         finally

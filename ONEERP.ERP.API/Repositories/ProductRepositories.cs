@@ -624,12 +624,12 @@ public class ProductUnitRepository : TenantRepositoryBase, IProductUnitRepositor
 
 public interface IProductRepository
 {
-    Task<Product?> GetByIdAsync(long id);
+    Task<Product?> GetByIdAsync(long id, long companyId);
     Task<bool> CodeInUseAsync(long companyId, string code, long? excludeId = null);
     Task<IEnumerable<Product>> GetPagedAsync(long companyId, int pageNumber, int pageSize, string search);
     Task<int> CountAsync(long companyId, string search);
     Task<long> InsertAsync(Product entity, IDbConnection? connection = null, IDbTransaction? transaction = null);
-    Task<bool> UpdateAsync(Product entity, IDbConnection? connection = null, IDbTransaction? transaction = null);
+    Task<bool> UpdateAsync(Product entity, long companyId, IDbConnection? connection = null, IDbTransaction? transaction = null);
     Task<bool> SoftDeleteAsync(long id, long companyId, long modifiedBy, IDbConnection? connection = null, IDbTransaction? transaction = null);
     Task<string> GetNextCodeAsync(long companyId, string prefix = "PRC");
 
@@ -649,11 +649,12 @@ public class ProductRepository : TenantRepositoryBase, IProductRepository
     public ProductRepository(ISqlHelper sql, TenantAccessor accessor, IPlatformDbConnectionFactory platformFactory)
         : base(sql, accessor, platformFactory) { }
 
-    public async Task<Product?> GetByIdAsync(long id)
+    public async Task<Product?> GetByIdAsync(long id, long companyId)
     {
         using var connection = OpenTenant();
         return await Sql.QuerySingleOrDefaultAsync<Product>(connection,
-            "SELECT * FROM dbo.Products WHERE Id = @id AND IsActive = 1", new { id });
+            "SELECT * FROM dbo.Products WHERE Id = @id AND CompanyId = @companyId AND IsActive = 1",
+            new { id, companyId });
     }
 
     public async Task<bool> CodeInUseAsync(long companyId, string code, long? excludeId = null)
@@ -716,7 +717,7 @@ public class ProductRepository : TenantRepositoryBase, IProductRepository
         }
     }
 
-    public async Task<bool> UpdateAsync(Product entity, IDbConnection? connection = null, IDbTransaction? transaction = null)
+    public async Task<bool> UpdateAsync(Product entity, long companyId, IDbConnection? connection = null, IDbTransaction? transaction = null)
     {
         var conn = connection ?? OpenTenant();
         var own = connection is null;
@@ -747,8 +748,10 @@ public class ProductRepository : TenantRepositoryBase, IProductRepository
                     EntityId = @EntityId,
                     ModifiedBy = @ModifiedBy,
                     ModifiedAt = SYSUTCDATETIME()
-                WHERE Id = @Id AND CompanyId = @CompanyId;";
-            return await Sql.ExecuteAsync(conn, sql, entity, transaction) > 0;
+                WHERE Id = @Id AND CompanyId = @AuthorizedCompanyId;";
+            var parameters = new DynamicParameters(entity);
+            parameters.Add("AuthorizedCompanyId", companyId);
+            return await Sql.ExecuteAsync(conn, sql, parameters, transaction) > 0;
         }
         finally
         {

@@ -22,18 +22,20 @@ public class POSOperationsService : IPOSOperationsService
 {
     private readonly IPOSOperationsRepository _repo;
     private readonly IPOSSessionRepository _sessionRepo;
+    private readonly IOperatorRepository _operatorRepository;
+    private readonly ICounterAssignmentRepository _counterAssignmentRepository;
     private readonly ICurrentUser _currentUser;
 
-    public POSOperationsService(IPOSOperationsRepository repo, IPOSSessionRepository sessionRepo, ICurrentUser currentUser)
+    public POSOperationsService(IPOSOperationsRepository repo, IPOSSessionRepository sessionRepo, ICurrentUser currentUser,
+        IOperatorRepository operatorRepository, ICounterAssignmentRepository counterAssignmentRepository)
     {
         _repo = repo;
         _sessionRepo = sessionRepo;
         _currentUser = currentUser;
+        _operatorRepository = operatorRepository;
+        _counterAssignmentRepository = counterAssignmentRepository;
     }
 
-    // ============================================================
-    // T041 — dashboard. Session-scoped only; no invented metrics.
-    // ============================================================
     public async Task<POSDashboardDto> GetDashboardAsync(long companyId, long? branchId)
     {
         var session = await GetCurrentSessionAsync(companyId, null);
@@ -54,11 +56,7 @@ public class POSOperationsService : IPOSOperationsService
         return dto;
     }
 
-    // ============================================================
-    // T043/T044 — current session + validation chain:
-    // JWT/user → company scope → counter scope → OPEN status.
-    // Session state authority is the DB, never the frontend.
-    // ============================================================
+
     public async Task<POSSession> GetCurrentSessionAsync(long companyId, long? counterId)
     {
         IEnumerable<POSSession> open;
@@ -68,8 +66,7 @@ public class POSOperationsService : IPOSOperationsService
         }
         else
         {
-            // No counter context → all open sessions of the company; the
-            // operator must hold exactly one to bill.
+          
             open = await _sessionRepo.GetPagedAsync((int)companyId, 0, 0, 1, 1, 10, string.Empty);
         }
         var session = open.FirstOrDefault(s => s.CompanyId == companyId)
@@ -77,10 +74,7 @@ public class POSOperationsService : IPOSOperationsService
         return session;
     }
 
-    // ============================================================
-    // T053 — single authoritative close command. Only OPEN sessions,
-    // correct company scope; cash difference derived, never trusted.
-    // ============================================================
+
     public async Task<POSSession> CloseSessionAsync(long sessionId, long userId, ClosePOSSessionRequest request)
     {
         var session = await _sessionRepo.GetByIdAsync(sessionId)
@@ -89,6 +83,30 @@ public class POSOperationsService : IPOSOperationsService
             throw new DomainException("POS session does not belong to your company.", 403);
         if (session.Status != 1)
             throw new DomainException("Only an OPEN session can be closed.");
+
+        // A permission to manage POS sessions is not sufficient to close an
+        // arbitrary operator's shift. Resolve the authenticated user's active
+        // operator and verify the session's exact active counter assignment.
+        var operatorEntity = await _operatorRepository.GetByUserIdAsync((int)userId);
+        if (operatorEntity == null || !operatorEntity.IsActive || operatorEntity.IsDeleted ||
+            operatorEntity.CompanyId != session.CompanyId || session.OperatorId != operatorEntity.OperatorId ||
+            session.CounterId is null || session.BranchId is null || session.StoreId is null || session.CounterAssignmentId is null)
+            throw new DomainException("You are not authorized to close this POS session.", 403);
+
+        var assignmentRequest = new SaleEntryContextValidateRequest
+        {
+            CompanyId = session.CompanyId,
+            BranchId = session.BranchId.Value,
+            StoreId = session.StoreId.Value,
+            CounterId = session.CounterId.Value,
+            OperatorId = operatorEntity.OperatorId,
+            AssignmentId = session.CounterAssignmentId.Value
+        };
+        var assignment = SaleEntryContextRules.FindActiveAssignment(
+            await _counterAssignmentRepository.GetByOperatorAsync(operatorEntity.OperatorId),
+            assignmentRequest, DateTime.UtcNow);
+        if (assignment == null)
+            throw new DomainException("The POS session counter assignment is no longer valid for this operator.", 403);
 
         if (request.ActualClosingCash < 0)
             throw new DomainException("Actual closing cash cannot be negative.");
@@ -105,9 +123,7 @@ public class POSOperationsService : IPOSOperationsService
         return session;
     }
 
-    // ============================================================
-    // T049/T050 — Cash In / Cash Out on an OPEN session only.
-    // ============================================================
+
     public async Task<POSCashMovementDto> AddCashMovementAsync(long companyId, long userId, POSCashMovementRequest request, string direction)
     {
         direction = direction.ToUpperInvariant() switch { "IN" => "IN", "OUT" => "OUT", _ => throw new DomainException("Direction must be IN or OUT.") };

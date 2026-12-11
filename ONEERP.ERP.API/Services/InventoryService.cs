@@ -32,23 +32,62 @@ public class InventoryService : IInventoryService
 {
     private readonly IInventoryRepository _repo;
     private readonly IStockRepository _stockRepo;
+    private readonly IAuditService _audit;
+    private readonly INotificationPublisher _notifications;
 
-    public InventoryService(IInventoryRepository repo, IStockRepository stockRepo)
+    public InventoryService(
+        IInventoryRepository repo,
+        IStockRepository stockRepo,
+        IAuditService audit,
+        INotificationPublisher notifications)
     {
         _repo = repo;
         _stockRepo = stockRepo;
+        _audit = audit;
+        _notifications = notifications;
     }
+
+    /// <summary>
+    /// Raised after a stock movement has committed, so the alert reflects the
+    /// persisted balance rather than an in-flight one.
+    /// </summary>
+    private Task PublishStockAlertsAsync(long companyId, long? branchId, IEnumerable<long> productIds)
+        => _notifications.PublishStockAlertsAsync(
+            companyId, branchId, productIds.Where(id => id > 0).Distinct().ToArray());
 
     private static int ClampPage(int page) => Math.Max(1, page);
     private static int ClampSize(int size) => Math.Clamp(size, 1, 500);
 
+    /// <summary>Branch ids are long in the inventory models but int in audit.</summary>
+    private static int? ToAuditId(long value)
+        => value > 0 && value <= int.MaxValue ? (int)value : null;
+
     public Task<InventoryDashboardDto> GetDashboardAsync(long companyId) => _repo.GetDashboardAsync(companyId);
 
-    public Task PostOpeningStockAsync(long companyId, long userId, OpeningStockRequest request)
+    public async Task PostOpeningStockAsync(long companyId, long userId, OpeningStockRequest request)
     {
         if (request.Items.Any(i => i.WarehouseId <= 0))
             throw new DomainException("Each opening line needs a warehouse.");
-        return _repo.PostOpeningStockAsync(companyId, request, userId);
+
+        await _repo.PostOpeningStockAsync(companyId, request, userId);
+
+        // Written only after the repository call returns, i.e. after the
+        // posting transaction committed. Quantities are deliberately not
+        // copied here; the stock ledger remains the source of truth.
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "StockOpening",
+            Action = "Post",
+            ModuleCode = AuditModules.Inventory,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(companyId),
+            Reason = $"Opening stock posted for {request.Items.Count} line(s)."
+        });
+
+        // Both calls run after the posting transaction committed.
+        await _notifications.PublishAsync(
+            NotificationFactory.OpeningStockPosted(companyId, request.Items.Count, DateTime.UtcNow));
+        await PublishStockAlertsAsync(companyId, null, request.Items.Select(i => i.ProductId));
     }
 
     // ============================================================
@@ -90,6 +129,19 @@ public class InventoryService : IInventoryService
             }).ToList(),
         };
         entity.StockAdjustmentId = await _repo.InsertAdjustmentAsync(entity);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "StockAdjustment",
+            EntityId = entity.StockAdjustmentId.ToString(),
+            Action = "Create",
+            ModuleCode = AuditModules.Inventory,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(companyId),
+            BranchId = ToAuditId(entity.BranchId),
+            Reason = $"Adjustment {entity.AdjustmentNumber} created as draft with {entity.Items.Count} line(s)."
+        });
+
         return MapAdjustment((await _repo.GetAdjustmentAsync(entity.StockAdjustmentId))!);
     }
 
@@ -99,6 +151,23 @@ public class InventoryService : IInventoryService
             ?? throw new DomainException($"Adjustment '{id}' was not found.");
         if (existing.CompanyId != companyId) throw new DomainException("Adjustment does not belong to your company.", 403);
         await _repo.PostAdjustmentAsync(id, userId);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "StockAdjustment",
+            EntityId = id.ToString(),
+            Action = "Post",
+            ModuleCode = AuditModules.Inventory,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(companyId),
+            BranchId = ToAuditId(existing.BranchId),
+            Reason = $"Adjustment {existing.AdjustmentNumber} posted."
+        });
+
+        await _notifications.PublishAsync(NotificationFactory.StockAdjustmentPosted(
+            companyId, ToAuditId(existing.BranchId), id, existing.AdjustmentNumber, existing.Items.Count));
+        await PublishStockAlertsAsync(companyId, ToAuditId(existing.BranchId), existing.Items.Select(i => i.ProductId));
+
         return MapAdjustment((await _repo.GetAdjustmentAsync(id))!);
     }
 
@@ -147,6 +216,19 @@ public class InventoryService : IInventoryService
             }).ToList(),
         };
         entity.StockTransferId = await _repo.InsertTransferAsync(entity);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "StockTransfer",
+            EntityId = entity.StockTransferId.ToString(),
+            Action = "Create",
+            ModuleCode = AuditModules.Inventory,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(companyId),
+            BranchId = ToAuditId(entity.BranchId),
+            Reason = $"Transfer {entity.TransferNumber} created as draft."
+        });
+
         return MapTransfer((await _repo.GetTransferAsync(entity.StockTransferId))!);
     }
 
@@ -156,6 +238,23 @@ public class InventoryService : IInventoryService
             ?? throw new DomainException($"Transfer '{id}' was not found.");
         if (existing.CompanyId != companyId) throw new DomainException("Transfer does not belong to your company.", 403);
         await _repo.PostTransferAsync(id, userId);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "StockTransfer",
+            EntityId = id.ToString(),
+            Action = "Post",
+            ModuleCode = AuditModules.Inventory,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(companyId),
+            BranchId = ToAuditId(existing.BranchId),
+            Reason = $"Transfer {existing.TransferNumber} posted."
+        });
+
+        await _notifications.PublishAsync(NotificationFactory.StockTransferStatusChanged(
+            companyId, ToAuditId(existing.BranchId), id, existing.TransferNumber, "POSTED"));
+        await PublishStockAlertsAsync(companyId, ToAuditId(existing.BranchId), existing.Items.Select(i => i.ProductId));
+
         return MapTransfer((await _repo.GetTransferAsync(id))!);
     }
 
@@ -208,6 +307,19 @@ public class InventoryService : IInventoryService
         }
 
         entity.StockCountId = await _repo.InsertCountAsync(entity);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "StockCount",
+            EntityId = entity.StockCountId.ToString(),
+            Action = "Create",
+            ModuleCode = AuditModules.Inventory,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(companyId),
+            BranchId = ToAuditId(entity.BranchId),
+            Reason = $"Stock count {entity.CountNumber} created as draft."
+        });
+
         return MapCount((await _repo.GetCountAsync(entity.StockCountId))!);
     }
 
@@ -217,6 +329,23 @@ public class InventoryService : IInventoryService
             ?? throw new DomainException($"Stock count '{id}' was not found.");
         if (existing.CompanyId != companyId) throw new DomainException("Stock count does not belong to your company.", 403);
         await _repo.PostCountAsync(id, userId);
+
+        await _audit.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "StockCount",
+            EntityId = id.ToString(),
+            Action = "Post",
+            ModuleCode = AuditModules.Inventory,
+            EventType = AuditEventTypes.Business,
+            CompanyId = ToAuditId(companyId),
+            BranchId = ToAuditId(existing.BranchId),
+            Reason = $"Stock count {existing.CountNumber} posted."
+        });
+
+        await _notifications.PublishAsync(NotificationFactory.StockCountPosted(
+            companyId, ToAuditId(existing.BranchId), id, existing.CountNumber, existing.Items.Count));
+        await PublishStockAlertsAsync(companyId, ToAuditId(existing.BranchId), existing.Items.Select(i => i.ProductId));
+
         return MapCount((await _repo.GetCountAsync(id))!);
     }
 

@@ -126,6 +126,20 @@ public class PaymentLookupsDto
     public List<LookupItem> BusinessPartners { get; set; } = new();
 }
 
+public class PaymentDocumentLookupDto
+{
+    public string DocumentType { get; set; } = string.Empty;
+    public long DocumentId { get; set; }
+    public string ReferenceNumber { get; set; } = string.Empty;
+    public long? PartyId { get; set; }
+    public string? PartyName { get; set; }
+    public DateTime DocumentDate { get; set; }
+    public decimal InvoiceTotal { get; set; }
+    public decimal PaidAmount { get; set; }
+    public decimal OutstandingAmount { get; set; }
+    public string StatusCode { get; set; } = string.Empty;
+}
+
 public class PaymentDto
 {
     public long PaymentId { get; set; }
@@ -141,6 +155,8 @@ public class PaymentDto
     public string? ReferenceNo { get; set; }
     public string? Remarks { get; set; }
     public long StatusID { get; set; }
+    public string? StatusCode { get; set; }
+    public string? StatusName { get; set; }
     public long CreatedByUserID { get; set; }
     public DateTime CreatedAt { get; set; }
     public long? UpdatedByUserID { get; set; }

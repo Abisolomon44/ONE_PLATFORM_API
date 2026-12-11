@@ -212,7 +212,10 @@ public class CounterAssignmentService : ICounterAssignmentService
         if (operatorEntity == null) return [];
 
         var assignments = await _repository.GetByOperatorAsync(operatorEntity.OperatorId);
-        return assignments.Where(a => a.IsActive && !a.IsDeleted).Select(ToDto);
+        var now = DateTime.UtcNow;
+        return assignments.Where(a => a.IsActive && !a.IsDeleted &&
+            (a.ValidFrom == null || a.ValidFrom <= now) &&
+            (a.ValidTo == null || a.ValidTo >= now)).Select(ToDto);
     }
 
     public async Task<IEnumerable<CounterOperatorAssignmentDto>> GetOperatorsByCounterAsync(int counterId)

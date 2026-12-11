@@ -3,6 +3,7 @@ using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.Repositories;
 using ONEERP.Shared.Exceptions;
 using ONEERP.Shared.Models;
+using System.Globalization;
 
 namespace ONEERP.ERP.API.Services;
 
@@ -333,9 +334,10 @@ public class PaymentMethodDetailService : IPaymentMethodDetailService
 
 public interface IPaymentService
 {
-    Task<PaginatedResult<PaymentDto>> GetPagedAsync(long companyId, int page, int size, string search);
+    Task<PaginatedResult<PaymentDto>> GetPagedAsync(long companyId, int page, int size, string search, DateTime? dateFrom = null, DateTime? dateTo = null, string? statusCode = null);
     Task<PaymentDto?> GetByIdAsync(long companyId, long id);
     Task<string> GetNextPaymentNoAsync(long companyId);
+    Task<IReadOnlyList<PaymentDocumentLookupDto>> GetDocumentLookupsAsync(long companyId, string? documentType, string? search, int page, int size);
     Task<PaymentDto> CreateAsync(long companyId, long userId, CreatePaymentRequest request);
     Task<PaymentDto> UpdateAsync(long companyId, long id, long userId, UpdatePaymentRequest request);
     Task DeleteAsync(long companyId, long id);
@@ -376,15 +378,17 @@ public class PaymentService : IPaymentService
         ReferenceNo = e.ReferenceNo,
         Remarks = e.Remarks,
         StatusID = e.StatusID,
+        StatusCode = e.StatusCode,
+        StatusName = e.StatusName,
         CreatedByUserID = e.CreatedByUserID,
         CreatedAt = e.CreatedAt,
         UpdatedByUserID = e.UpdatedByUserID,
         UpdatedAt = e.UpdatedAt,
     };
 
-    public async Task<PaginatedResult<PaymentDto>> GetPagedAsync(long companyId, int page, int size, string search)
+    public async Task<PaginatedResult<PaymentDto>> GetPagedAsync(long companyId, int page, int size, string search, DateTime? dateFrom = null, DateTime? dateTo = null, string? statusCode = null)
     {
-        var (items, total) = await _repo.GetPagedAsync(companyId, page, size, search);
+        var (items, total) = await _repo.GetPagedAsync(companyId, page, size, search, dateFrom, dateTo, statusCode);
         return new PaginatedResult<PaymentDto>
         {
             Items = items.Select(Map).ToList(),
@@ -401,15 +405,18 @@ public class PaymentService : IPaymentService
     }
 
     public Task<string> GetNextPaymentNoAsync(long companyId) => _repo.GetNextPaymentNoAsync(companyId);
+    public Task<IReadOnlyList<PaymentDocumentLookupDto>> GetDocumentLookupsAsync(long companyId, string? documentType, string? search, int page, int size)
+        => _repo.GetDocumentLookupsAsync(companyId, documentType, search, page, size);
 
     public async Task<PaymentDto> CreateAsync(long companyId, long userId, CreatePaymentRequest r)
     {
-        Validate(r.PaymentNo, r.PaymentDate, r.PaymentTypeID, r.PaymentMethodID, r.ReferenceType, r.ReferenceId, r.Amount);
+        var paymentDate = ParsePaymentDate(r.PaymentDate);
+        Validate(r.PaymentTypeID, r.PaymentMethodID, r.ReferenceType, r.ReferenceId, r.Amount);
         var e = new Payment
         {
             CompanyId = companyId,
-            PaymentNo = r.PaymentNo?.Trim() ?? string.Empty,
-            PaymentDate = DateTime.Parse(r.PaymentDate),
+            PaymentNo = string.Empty,
+            PaymentDate = paymentDate,
             PaymentTypeID = r.PaymentTypeID,
             PaymentMethodID = r.PaymentMethodID,
             ReferenceType = r.ReferenceType?.Trim() ?? string.Empty,
@@ -418,7 +425,7 @@ public class PaymentService : IPaymentService
             Amount = r.Amount,
             ReferenceNo = r.ReferenceNo?.Trim(),
             Remarks = r.Remarks?.Trim(),
-            StatusID = 4,
+            StatusID = 0,
             CreatedByUserID = userId,
         };
         e.PaymentId = await _repo.InsertAsync(e);
@@ -427,10 +434,10 @@ public class PaymentService : IPaymentService
 
     public async Task<PaymentDto> UpdateAsync(long companyId, long id, long userId, UpdatePaymentRequest r)
     {
-        Validate(r.PaymentNo, r.PaymentDate, r.PaymentTypeID, r.PaymentMethodID, r.ReferenceType, r.ReferenceId, r.Amount);
+        var paymentDate = ParsePaymentDate(r.PaymentDate);
+        Validate(r.PaymentTypeID, r.PaymentMethodID, r.ReferenceType, r.ReferenceId, r.Amount);
         var e = await _repo.GetByIdAsync(companyId, id) ?? throw new NotFoundException($"Payment '{id}' was not found.");
-        e.PaymentNo = r.PaymentNo?.Trim() ?? e.PaymentNo;
-        e.PaymentDate = DateTime.Parse(r.PaymentDate);
+        e.PaymentDate = paymentDate;
         e.PaymentTypeID = r.PaymentTypeID;
         e.PaymentMethodID = r.PaymentMethodID;
         e.ReferenceType = r.ReferenceType?.Trim() ?? e.ReferenceType;
@@ -439,7 +446,6 @@ public class PaymentService : IPaymentService
         e.Amount = r.Amount;
         e.ReferenceNo = r.ReferenceNo?.Trim();
         e.Remarks = r.Remarks?.Trim();
-        e.StatusID = r.StatusID;
         e.UpdatedByUserID = userId;
         await _repo.UpdateAsync(e);
         return Map(e);
@@ -451,13 +457,19 @@ public class PaymentService : IPaymentService
         await _repo.DeleteAsync(companyId, id);
     }
 
-    private static void Validate(string? paymentNo, string? paymentDate, long paymentTypeId, long paymentMethodId,
+    private static DateTime ParsePaymentDate(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) ||
+            !DateTime.TryParseExact(value.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var parsed))
+            throw new DomainException("Payment date must be a valid ISO calendar date (yyyy-MM-dd).", 400);
+
+        return parsed.Date;
+    }
+
+    private static void Validate(long paymentTypeId, long paymentMethodId,
         string? referenceType, long referenceId, decimal amount)
     {
-        if (string.IsNullOrWhiteSpace(paymentNo) || paymentNo.Trim().Length > 30)
-            throw new DomainException("Payment number is required and must be at most 30 characters.", 400);
-        if (!DateTime.TryParse(paymentDate, out _))
-            throw new DomainException("Payment date is invalid.", 400);
         if (paymentTypeId <= 0 || paymentMethodId <= 0)
             throw new DomainException("Payment type and method are required.", 400);
         if (string.IsNullOrWhiteSpace(referenceType) || referenceType.Trim().Length > 30 || referenceId <= 0)
@@ -469,9 +481,9 @@ public class PaymentService : IPaymentService
     public async Task<PaymentLookupsDto> GetLookupsAsync(long companyId)
     {
         var dto = new PaymentLookupsDto();
-        var types = await _paymentTypeService.GetAllAsync(true);
+        var types = await _paymentTypeService.GetAllAsync(false);
         dto.PaymentTypes = types.Select(t => new LookupItem { Id = t.PaymentTypeId, Code = t.Code, Name = t.Name }).ToList();
-        var methods = await _paymentMethodService.GetAllAsync(true);
+        var methods = await _paymentMethodService.GetAllAsync(false);
         dto.PaymentMethods = methods.Select(m => new LookupItem { Id = m.PaymentMethodId, Code = m.Code, Name = m.Name }).ToList();
         var partners = await _businessPartnerService.GetAllAsync();
         dto.BusinessPartners = partners.Select(p => new LookupItem { Id = p.Id, Code = p.PartnerCode, Name = p.PartnerName }).ToList();

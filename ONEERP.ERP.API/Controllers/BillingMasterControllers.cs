@@ -155,17 +155,19 @@ public class BarcodesController : BaseController
     private readonly IValidator<CreateBarcodeRequest> _createValidator;
     private readonly IValidator<UpdateBarcodeRequest> _updateValidator;
     private readonly ICurrentUser _currentUser;
+    private readonly BarcodeManagementService _management;
 
     public BarcodesController(
         IBarcodeService service,
         IValidator<CreateBarcodeRequest> createValidator,
         IValidator<UpdateBarcodeRequest> updateValidator,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser, BarcodeManagementService management)
     {
         _service = service;
         _createValidator = createValidator;
         _updateValidator = updateValidator;
         _currentUser = currentUser;
+        _management = management;
     }
 
     [HttpGet]
@@ -182,6 +184,47 @@ public class BarcodesController : BaseController
     [ProducesResponseType(typeof(ApiResponse<BarcodeDto>), 200)]
     public async Task<IActionResult> GetById(long id)
         => Ok(ApiResponse<BarcodeDto>.Ok(await _service.GetByIdAsync(id)));
+
+    [HttpGet("lookup/{value}")]
+    [Permission(Permissions.BarcodesView)]
+    public async Task<IActionResult> Lookup(string value)
+    {
+        var result = await _service.LookupAsync(_currentUser.CompanyId, value);
+        return result is null ? NotFound(ApiResponse<BarcodeDto>.Fail("Active barcode was not found.")) : Ok(ApiResponse<BarcodeDto>.Ok(result));
+    }
+
+    [HttpGet("dashboard"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> Dashboard([FromQuery] string? type=null,[FromQuery] bool? active=null)=>Ok(await _management.DashboardAsync(type,active));
+    [HttpGet("dashboard/recent"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> Recent()=>Ok(await _management.RecentAsync());
+    [HttpGet("dashboard/type-summary"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> TypeSummary()=>Ok(await _management.TypesAsync());
+    [HttpGet("types"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> Types()=>Ok(await _management.TypesAsync());
+    [HttpPost("types"), Permission(Permissions.BarcodesCreate)] public async Task<IActionResult> SaveType([FromBody] System.Text.Json.JsonElement r){await _management.SaveTypeAsync(r,false);return Ok();}
+    [HttpPut("types/{code}"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> UpdateType(string code,[FromBody] System.Text.Json.JsonElement r){await _management.SaveTypeAsync(r,false);return Ok();}
+    [HttpDelete("types/{code}"), Permission(Permissions.BarcodesDelete)] public async Task<IActionResult> DeleteType(string code){await _management.DeleteTypeAsync(code,false);return NoContent();}
+    [HttpGet("sources"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> Sources()=>Ok(await _management.SourcesAsync());
+    [HttpPost("sources"), Permission(Permissions.BarcodesCreate)] public async Task<IActionResult> SaveSource([FromBody] System.Text.Json.JsonElement r){await _management.SaveTypeAsync(r,true);return Ok();}
+    [HttpPut("sources/{code}"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> UpdateSource(string code,[FromBody] System.Text.Json.JsonElement r){await _management.SaveTypeAsync(r,true);return Ok();}
+    [HttpDelete("sources/{code}"), Permission(Permissions.BarcodesDelete)] public async Task<IActionResult> DeleteSource(string code){await _management.DeleteTypeAsync(code,true);return NoContent();}
+    [HttpGet("settings"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> Settings()=>Ok(await _management.SettingsAsync());
+    [HttpPut("settings"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> SaveSettings([FromBody] System.Text.Json.JsonElement request){await _management.SaveSettingsAsync(request);return Ok();}
+    [HttpPost("generate"), Permission(Permissions.BarcodesCreate)] public async Task<IActionResult> Generate()=>Ok(new{barcode=await _management.GenerateAsync()});
+    [HttpGet("packaging"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> Packaging()=>Ok(await _management.PackagingAsync());
+    [HttpGet("packaging/resolve/{value}"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> ResolvePackaging(string value)=>Ok(await _management.ResolvePackagingAsync(value));
+    [HttpGet("serial/resolve/{value}"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> ResolveSerial(string value)=>Ok(await _management.ResolveSerialAsync(value));
+    [HttpGet("batch/resolve/{value}"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> ResolveBatch(string value)=>Ok(await _management.ResolveBatchAsync(value));
+    [HttpPut("serial/{id:long}/association"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> AssociateSerial(long id,[FromBody] System.Text.Json.JsonElement r){await _management.AssociateSerialAsync(id,r);return Ok();}
+    [HttpDelete("serial/{id:long}/association"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> RemoveSerial(long id){await _management.RemoveSerialAssociationAsync(id);return NoContent();}
+    [HttpPut("batch/{id:long}/association"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> AssociateBatch(long id,[FromBody] System.Text.Json.JsonElement r){await _management.AssociateBatchAsync(id,r);return Ok();}
+    [HttpDelete("batch/{id:long}/association"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> RemoveBatch(long id){await _management.RemoveBatchAssociationAsync(id);return NoContent();}
+    [HttpPost("packaging"), Permission(Permissions.BarcodesCreate)] public async Task<IActionResult> AddPackaging([FromBody] System.Text.Json.JsonElement request){await _management.AddPackagingAsync(request);return Ok();}
+    [HttpDelete("packaging/{id:long}"), Permission(Permissions.BarcodesDelete)] public async Task<IActionResult> DeletePackaging(long id){await _management.DeletePackagingAsync(id);return NoContent();}
+    [HttpGet("weight-configurations"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> Weight()=>Ok(await _management.WeightAsync());
+    [HttpPost("weight-configurations/test"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> TestWeight([FromBody] System.Text.Json.JsonElement r)=>Ok(await _management.ParseWeightAsync(r));
+    [HttpPost("weight-configurations/parse"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> ParseWeight([FromBody] System.Text.Json.JsonElement r)=>Ok(await _management.ParseWeightAsync(r));
+    [HttpGet("label-templates"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> LabelTemplates()=>Ok(await _management.LabelTemplatesAsync());
+    [HttpPost("label-templates"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> SaveLabelTemplate([FromBody] System.Text.Json.JsonElement r){await _management.SaveLabelTemplateAsync(r);return Ok();}
+    [HttpDelete("label-templates/{id:long}"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> DeleteLabelTemplate(long id){await _management.DeleteLabelTemplateAsync(id);return NoContent();}
+    [HttpGet("print-history"), Permission(Permissions.BarcodesView)] public async Task<IActionResult> PrintHistory()=>Ok(await _management.PrintHistoryAsync());
+    [HttpPost("print-history"), Permission(Permissions.BarcodesEdit)] public async Task<IActionResult> RecordPrint([FromBody] System.Text.Json.JsonElement r){await _management.RecordPrintAsync(r);return Ok();}
 
     [HttpPost]
     [Permission(Permissions.BarcodesCreate)]

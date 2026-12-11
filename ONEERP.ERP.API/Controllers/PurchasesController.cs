@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 using ONEERP.ERP.API.DTOs;
 using ONEERP.ERP.API.Models;
 using ONEERP.ERP.API.Security;
@@ -28,6 +29,7 @@ public class PurchasesController : BaseController
     private readonly IPriceListDetailService _priceListDetailService;
     private readonly IDataScopeResolver _dataScopeResolver;
     private readonly IIdempotencyService _idempotency;
+    private readonly INotificationPublisher _notifications;
 
     public PurchasesController(
         IPurchaseService service,
@@ -44,7 +46,8 @@ public class PurchasesController : BaseController
         IPriceListService priceListService,
         IPriceListDetailService priceListDetailService,
         IDataScopeResolver dataScopeResolver,
-        IIdempotencyService idempotency)
+        IIdempotencyService idempotency,
+        INotificationPublisher notifications)
     {
         _service = service;
         _currentUser = currentUser;
@@ -61,6 +64,7 @@ public class PurchasesController : BaseController
         _priceListDetailService = priceListDetailService;
         _dataScopeResolver = dataScopeResolver;
         _idempotency = idempotency;
+        _notifications = notifications;
     }
 
     [HttpGet]
@@ -171,6 +175,7 @@ public class PurchasesController : BaseController
     {
         var result = await _service.GetByIdAsync(id);
         if (result == null) return NotFound(ApiResponse<PurchaseDto>.Fail("Purchase not found"));
+        if (result.CompanyId != _currentUser.CompanyId) return Forbid();
         return Ok(ApiResponse<PurchaseDto>.Ok(result));
     }
 
@@ -178,25 +183,37 @@ public class PurchasesController : BaseController
     [Permission(Permissions.PurchasesView, Permissions.PurchasesManage, Permissions.PurchasesCreate, Permissions.PurchasesEdit, Permissions.PurchasesCancel, Permissions.PurchasesDelete)]
     [ProducesResponseType(typeof(ApiResponse<List<PurchaseItemDto>>), 200)]
     public async Task<IActionResult> GetItems(long id)
-        => Ok(ApiResponse<List<PurchaseItemDto>>.Ok(await _service.GetItemsAsync(id)));
+    {
+        if (!await CanAccessPurchaseAsync(id)) return Forbid();
+        return Ok(ApiResponse<List<PurchaseItemDto>>.Ok(await _service.GetItemsAsync(id)));
+    }
 
     [HttpGet("{id:long}/payments")]
     [Permission(Permissions.PurchasesView, Permissions.PurchasesManage, Permissions.PurchasesCreate, Permissions.PurchasesEdit, Permissions.PurchasesCancel, Permissions.PurchasesDelete)]
     [ProducesResponseType(typeof(ApiResponse<List<PaymentAllocationDto>>), 200)]
     public async Task<IActionResult> GetPayments(long id)
-        => Ok(ApiResponse<List<PaymentAllocationDto>>.Ok(await _service.GetAllocationsAsync(id)));
+    {
+        if (!await CanAccessPurchaseAsync(id)) return Forbid();
+        return Ok(ApiResponse<List<PaymentAllocationDto>>.Ok(await _service.GetAllocationsAsync(id)));
+    }
 
     [HttpGet("{id:long}/stock")]
     [Permission(Permissions.PurchasesView, Permissions.PurchasesManage, Permissions.PurchasesCreate, Permissions.PurchasesEdit, Permissions.PurchasesCancel, Permissions.PurchasesDelete)]
     [ProducesResponseType(typeof(ApiResponse<List<StockTransaction>>), 200)]
     public async Task<IActionResult> GetStock(long id)
-        => Ok(ApiResponse<List<StockTransaction>>.Ok(await _service.GetStockTransactionsAsync(id)));
+    {
+        if (!await CanAccessPurchaseAsync(id)) return Forbid();
+        return Ok(ApiResponse<List<StockTransaction>>.Ok(await _service.GetStockTransactionsAsync(id)));
+    }
 
     [HttpGet("{id:long}/delete-check")]
     [Permission(Permissions.PurchasesView, Permissions.PurchasesManage, Permissions.PurchasesDelete)]
     [ProducesResponseType(typeof(ApiResponse<DeleteCheckDto>), 200)]
     public async Task<IActionResult> DeleteCheck(long id)
-        => Ok(ApiResponse<DeleteCheckDto>.Ok(await _service.GetDeleteCheckAsync(id)));
+    {
+        if (!await CanAccessPurchaseAsync(id)) return Forbid();
+        return Ok(ApiResponse<DeleteCheckDto>.Ok(await _service.GetDeleteCheckAsync(id)));
+    }
 
     [HttpPost]
     [Permission(Permissions.PurchasesManage, Permissions.PurchasesCreate)]
@@ -205,46 +222,79 @@ public class PurchasesController : BaseController
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey = null)
     {
         const string endpoint = "POST:/api/purchases";
-        var begin = await _idempotency.TryBeginCreateAsync(_currentUser.CompanyId, endpoint, idempotencyKey);
-        if (begin.InProgress)
+        var requestHash = IdempotencyPayloadHasher.Compute(request);
+        PurchaseDto? createdPurchase = null;
+        IdempotencyExecutionResult execution;
+        try
+        {
+            execution = await _idempotency.ExecuteCreateAsync(_currentUser.CompanyId, endpoint, idempotencyKey, requestHash,
+                async (connection, transaction) =>
+                {
+                    var result = await _service.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request, connection, transaction);
+                    createdPurchase = result;
+                    return IdempotencyResponseSnapshot.Success(result.PurchaseId, "Purchase",
+                        ApiResponse<PurchaseDto>.Ok(result, "Purchase created successfully"));
+                });
+        }
+        catch (IdempotencyInProgressException)
+        {
             return Conflict(ApiResponse<PurchaseDto>.Fail("A request with this Idempotency-Key is still processing. Retry shortly."));
-        if (begin.ReferenceId is long priorId)
+        }
+
+        // The purchase transaction has committed at this point; a replay of an
+        // existing idempotency key must not announce it again.
+        if (!execution.Replayed && !execution.Conflict && createdPurchase is not null)
+        {
+            await _notifications.PublishAsync(NotificationFactory.PurchaseCreated(
+                createdPurchase.CompanyId, createdPurchase.BranchId, createdPurchase.PurchaseId,
+                createdPurchase.PurchaseNumber, createdPurchase.GrandTotal,
+                createdPurchase.SupplierNameSnapshot));
+        }
+
+        if (execution.Conflict)
+            return Conflict(ApiResponse<PurchaseDto>.Fail("This Idempotency-Key was already used with a different request."));
+        if (execution.Body is not null)
+            return IdempotencyResponseSnapshot.Replay(execution);
+        if (execution.LegacyReferenceId is long priorId)
         {
             var prior = await _service.GetByIdAsync(priorId);
             if (prior is null || prior.CompanyId != _currentUser.CompanyId)
                 return NotFound(ApiResponse<PurchaseDto>.Fail("The idempotent purchase result is not available in this company."));
             return Ok(ApiResponse<PurchaseDto>.Ok(prior, "Purchase already created for this request."));
         }
-        try
-        {
-            var result = await _service.CreateAsync(_currentUser.CompanyId, _currentUser.UserId, request);
-            await _idempotency.CompleteAsync(_currentUser.CompanyId, endpoint, idempotencyKey ?? string.Empty, result.PurchaseId);
-            return Ok(ApiResponse<PurchaseDto>.Ok(result, "Purchase created successfully"));
-        }
-        catch
-        {
-            await _idempotency.AbandonAsync(_currentUser.CompanyId, endpoint, idempotencyKey);
-            throw;
-        }
+        return Conflict(ApiResponse<PurchaseDto>.Fail("The prior idempotency result is incomplete and requires reconciliation."));
     }
 
     [HttpPut("{id:long}")]
     [Permission(Permissions.PurchasesManage, Permissions.PurchasesEdit)]
     [ProducesResponseType(typeof(ApiResponse<PurchaseDto>), 200)]
     public async Task<IActionResult> Update(long id, [FromBody] UpdatePurchaseRequest request)
-        => Ok(ApiResponse<PurchaseDto>.Ok(await _service.UpdateAsync(id, _currentUser.UserId, request), "Purchase updated successfully"));
+    {
+        if (!await CanAccessPurchaseAsync(id)) return Forbid();
+        return Ok(ApiResponse<PurchaseDto>.Ok(await _service.UpdateAsync(id, _currentUser.UserId, request), "Purchase updated successfully"));
+    }
 
     [HttpPost("{id:long}/cancel")]
     [Permission(Permissions.PurchasesManage, Permissions.PurchasesCancel)]
     [ProducesResponseType(typeof(ApiResponse<PurchaseDto>), 200)]
     public async Task<IActionResult> Cancel(long id, [FromBody] CancelTransactionRequest request)
-        => Ok(ApiResponse<PurchaseDto>.Ok(await _service.CancelAsync(id, _currentUser.UserId, request.Reason), "Purchase cancelled successfully"));
+    {
+        if (!await CanAccessPurchaseAsync(id)) return Forbid();
+        return Ok(ApiResponse<PurchaseDto>.Ok(await _service.CancelAsync(id, _currentUser.UserId, request.Reason), "Purchase cancelled successfully"));
+    }
 
     [HttpDelete("{id:long}")]
     [Permission(Permissions.PurchasesManage, Permissions.PurchasesDelete)]
     public async Task<IActionResult> Delete(long id)
     {
+        if (!await CanAccessPurchaseAsync(id)) return Forbid();
         await _service.DeleteAsync(id);
         return Ok(ApiResponse.Ok("Purchase deleted successfully"));
+    }
+
+    private async Task<bool> CanAccessPurchaseAsync(long id)
+    {
+        var purchase = await _service.GetByIdAsync(id);
+        return purchase is not null && purchase.CompanyId == _currentUser.CompanyId;
     }
 }

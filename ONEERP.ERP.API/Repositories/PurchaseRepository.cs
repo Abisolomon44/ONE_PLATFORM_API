@@ -1,6 +1,7 @@
 using System.Data;
 using ONEERP.ERP.API.DTOs;
 using ONEERP.ERP.API.Models;
+using ONEERP.Shared.Exceptions;
 
 namespace ONEERP.ERP.API.Repositories;
 
@@ -12,7 +13,7 @@ public interface IPurchaseRepository
     Task<List<PaymentAllocationDto>> GetAllocationsAsync(long purchaseId);
     Task<List<StockTransaction>> GetStockTransactionsAsync(long purchaseId);
     Task<string> GetNextPurchaseNoAsync(long companyId);
-    Task<long> InsertAsync(Purchase entity, PurchasePaymentInput? payment);
+    Task<long> InsertAsync(Purchase entity, PurchasePaymentInput? payment, System.Data.IDbConnection connection, System.Data.IDbTransaction transaction);
     Task<bool> UpdateAsync(Purchase entity);
     Task<bool> DeleteAsync(long id);
     Task<string?> GetStatusCodeAsync(long id);
@@ -139,15 +140,33 @@ public class PurchaseRepository : TenantRepositoryBase, IPurchaseRepository
     public async Task<string> GetNextPurchaseNoAsync(long companyId)
     {
         using var connection = OpenTenant();
-        var count = await Sql.QuerySingleOrDefaultAsync<int>(connection,
-            "SELECT COUNT(*) FROM dbo.Purchase WHERE CompanyId = @companyId", new { companyId });
-        return $"PUR-{DateTime.UtcNow:yyyy}-{(count + 1):D5}";
+        // Fallback while migration 008 is still pending: keep the legacy pattern working.
+        var hasSeq = await Sql.QuerySingleOrDefaultAsync<int>(connection,
+            "SELECT CASE WHEN OBJECT_ID(N'dbo.DocumentSequence', N'U') IS NULL THEN 1 ELSE 0 END");
+        if (hasSeq == 1)
+        {
+            var count = await Sql.QuerySingleOrDefaultAsync<int>(connection,
+                "SELECT COUNT(*) FROM dbo.Purchase WHERE CompanyId = @companyId", new { companyId });
+            return $"PUR-{DateTime.UtcNow:yyyy}-{(count + 1):D5}";
+        }
+
+        // Concurrency-safe numbering: UPDLOCK/HOLDLOCK increment on DocumentSequence
+        // (replaces the old COUNT+1 pattern which could hand out duplicates under load).
+        await Sql.ExecuteAsync(connection,
+            @"IF NOT EXISTS (SELECT 1 FROM dbo.DocumentSequence WHERE CompanyId = @c AND DocumentType = 'PURCHASE')
+                  INSERT INTO dbo.DocumentSequence (CompanyId, DocumentType, LastNumber) VALUES (@c, 'PURCHASE', 0);",
+            new { c = companyId });
+        var n = await Sql.ExecuteScalarAsync<int>(connection,
+            @"UPDATE dbo.DocumentSequence WITH (UPDLOCK, HOLDLOCK)
+              SET LastNumber = LastNumber + 1
+              OUTPUT inserted.LastNumber
+              WHERE CompanyId = @c AND DocumentType = 'PURCHASE';",
+            new { c = companyId });
+        return $"PUR-{DateTime.UtcNow:yyyy}-{n:D5}";
     }
 
-    public async Task<long> InsertAsync(Purchase entity, PurchasePaymentInput? payment)
+    public async Task<long> InsertAsync(Purchase entity, PurchasePaymentInput? payment, System.Data.IDbConnection connection, System.Data.IDbTransaction tx)
     {
-        using var connection = OpenTenant();
-        using var tx = connection.BeginTransaction();
         try
         {
             const string sqlH = @"
@@ -201,7 +220,7 @@ public class PurchaseRepository : TenantRepositoryBase, IPurchaseRepository
                         @PurchaseOrderId, @PurchaseOrderItemId, @GRNId, @BatchNumber, @SerialNumber
                     );
                     SELECT CAST(SCOPE_IDENTITY() AS bigint);";
-                await Sql.QuerySingleOrDefaultAsync<long>(connection, sqlI, item, tx);
+                item.PurchaseItemId = await Sql.QuerySingleOrDefaultAsync<long>(connection, sqlI, item, tx);
 
                 await UpdateStockAsync(connection, tx, entity, item);
             }
@@ -247,7 +266,6 @@ public class PurchaseRepository : TenantRepositoryBase, IPurchaseRepository
                     new { paid = payment.Amount, bal = entity.GrandTotal - payment.Amount, id }, tx);
             }
 
-            tx.Commit();
             return id;
         }
         catch
@@ -288,14 +306,15 @@ public class PurchaseRepository : TenantRepositoryBase, IPurchaseRepository
             INSERT INTO dbo.StockTransaction
             (
                 CompanyId, BranchId, WarehouseId, ProductId, UnitId, TransactionType, ReferenceType,
-                ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID
+                ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID,
+                SourceLineId, PostingPurpose, PostingGeneration, PostingLeg
             )
             VALUES
             (
                 @CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitId, 'IN', 'PURCHASE',
                 @ReferenceId, @QuantityIn, 0, @Rate,
                 (SELECT ISNULL(Quantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND WarehouseId=@WarehouseId AND ProductId=@ProductId AND UnitId=@UnitId),
-                @TransactionDate, @Remarks, @CreatedByUserID
+                @TransactionDate, @Remarks, @CreatedByUserID, @SourceLineId, 'POSTED', 1, 1
             );";
         await Sql.ExecuteAsync(connection, stockTx, new
         {
@@ -305,6 +324,7 @@ public class PurchaseRepository : TenantRepositoryBase, IPurchaseRepository
             item.ProductId,
             item.UnitID,
             ReferenceId = entity.PurchaseId,
+            SourceLineId = item.PurchaseItemId,
             QuantityIn = item.Quantity,
             Rate = item.PurchaseRate,
             TransactionDate = entity.PurchaseDate,
@@ -352,60 +372,75 @@ public class PurchaseRepository : TenantRepositoryBase, IPurchaseRepository
         try
         {
             var header = await Sql.QuerySingleOrDefaultAsync<Purchase>(connection,
-                "SELECT * FROM dbo.Purchase WHERE PurchaseId = @id", new { id }, tx);
+                "SELECT * FROM dbo.Purchase WITH (UPDLOCK, HOLDLOCK) WHERE PurchaseId = @id", new { id }, tx);
             if (header == null) return false;
-            var items = (await Sql.QueryAsync<PurchaseItem>(connection,
-                "SELECT * FROM dbo.PurchaseItem WHERE PurchaseId = @id", new { id }, tx)).ToList();
+            var currentStatus = await Sql.QuerySingleOrDefaultAsync<string>(connection,
+                @"SELECT s.Code FROM dbo.Purchase p LEFT JOIN dbo.[Status] s ON s.StatusId=p.StatusID WHERE p.PurchaseId=@id", new { id }, tx);
+            if (string.Equals(currentStatus, "CANCELLED", StringComparison.OrdinalIgnoreCase))
+                throw new DomainException("Purchase is already cancelled.");
+            var paymentCount = await Sql.QuerySingleOrDefaultAsync<int>(connection,
+                "SELECT COUNT(*) FROM dbo.PaymentAllocation WHERE ReferenceType='PURCHASE' AND ReferenceId=@id", new { id }, tx);
+            if (paymentCount > 0)
+                throw new DomainException("Reverse or reconcile allocated payments before cancelling this purchase.");
+            var movements = (await Sql.QueryAsync<StockTransaction>(connection,
+                @"SELECT st.* FROM dbo.StockTransaction st WITH (UPDLOCK, HOLDLOCK)
+                  WHERE st.ReferenceType='PURCHASE' AND st.ReferenceId=@id AND st.TransactionType='IN'
+                    AND NOT EXISTS (SELECT 1 FROM dbo.StockTransaction rev WHERE rev.ReversalOfStockTransactionId=st.StockTransactionId)
+                  ORDER BY st.StockTransactionId", new { id }, tx)).ToList();
+            if (movements.Count == 0)
+                throw new DomainException("Purchase has no unreversed stock posting to cancel.");
 
             var cancelledId = await Sql.QuerySingleOrDefaultAsync<long>(connection,
                 "SELECT ISNULL(StatusId, 0) FROM dbo.[Status] WHERE Code = 'CANCELLED'", null, tx);
 
-            await Sql.ExecuteAsync(connection,
+            var changed = await Sql.ExecuteAsync(connection,
                 @"UPDATE dbo.Purchase SET StatusID = @sid, CancelledByUserID = @uid,
                   CancelledAt = SYSUTCDATETIME(), CancellationReason = @reason,
                   UpdatedByUserID = @uid, UpdatedAt = SYSUTCDATETIME()
-                  WHERE PurchaseId = @id",
-                new { sid = cancelledId, uid = userId, reason, id }, tx);
+                  WHERE PurchaseId = @id AND StatusID = @currentStatusId",
+                new { sid = cancelledId, uid = userId, reason, id, currentStatusId = header.StatusID }, tx);
+            if (changed != 1) throw new DomainException("Purchase is no longer in a cancellable state.");
 
             // Reverse stock posted by this purchase.
-            foreach (var item in items)
+            foreach (var movement in movements)
             {
+                var delta = movement.QuantityOut - movement.QuantityIn;
                 await Sql.ExecuteAsync(connection,
-                    @"UPDATE dbo.Stock SET Quantity = Quantity - @qty, AvailableQuantity = AvailableQuantity - @qty,
+                    @"UPDATE dbo.Stock SET Quantity = Quantity + @delta, AvailableQuantity = AvailableQuantity + @delta,
                       UpdatedAt = SYSUTCDATETIME()
                       WHERE CompanyId=@CompanyId AND BranchId=@BranchId AND WarehouseId=@WarehouseId
                         AND ProductId=@ProductId AND UnitId=@UnitId",
                     new
                     {
-                        header.CompanyId,
-                        header.BranchId,
-                        header.WarehouseId,
-                        item.ProductId,
-                        item.UnitID,
-                        qty = item.Quantity
+                        movement.CompanyId, movement.BranchId, movement.WarehouseId,
+                        movement.ProductId, movement.UnitId, delta
                     }, tx);
 
                 await Sql.ExecuteAsync(connection,
                     @"INSERT INTO dbo.StockTransaction
                       (CompanyId, BranchId, WarehouseId, ProductId, UnitId, TransactionType, ReferenceType,
-                       ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID)
-                      VALUES (@CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitId, 'OUT', 'PURCHASE',
-                       @ReferenceId, 0, @QuantityOut, @Rate,
-                       (SELECT ISNULL(Quantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId
+                       ReferenceId, QuantityIn, QuantityOut, Rate, BalanceQuantity, TransactionDate, Remarks, CreatedByUserID,
+                       SourceLineId, PostingPurpose, PostingGeneration, PostingLeg, ReversalOfStockTransactionId)
+                      VALUES (@CompanyId, @BranchId, @WarehouseId, @ProductId, @UnitId, 'OUT', 'PURCHASE_CANCEL',
+                       @ReferenceId, @QuantityIn, @QuantityOut, @Rate,
+                       (SELECT ISNULL(AvailableQuantity,0) FROM dbo.Stock WHERE CompanyId=@CompanyId AND BranchId=@BranchId
                          AND WarehouseId=@WarehouseId AND ProductId=@ProductId AND UnitId=@UnitId),
-                       SYSUTCDATETIME(), @Remarks, @CreatedByUserID)",
+                       SYSUTCDATETIME(), @Remarks, @CreatedByUserID, @SourceLineId, @PostingPurpose, @PostingGeneration, @PostingLeg, @OriginalId)",
                     new
                     {
-                        header.CompanyId,
-                        header.BranchId,
-                        header.WarehouseId,
-                        item.ProductId,
-                        UnitId = item.UnitID,
+                        movement.CompanyId, movement.BranchId, movement.WarehouseId,
+                        movement.ProductId, UnitId = movement.UnitId,
                         ReferenceId = id,
-                        QuantityOut = item.Quantity,
-                        Rate = item.PurchaseRate,
+                        QuantityIn = movement.QuantityOut,
+                        QuantityOut = movement.QuantityIn,
+                        movement.Rate,
                         Remarks = $"Purchase cancel {header.PurchaseNumber}",
-                        CreatedByUserID = userId
+                        CreatedByUserID = userId,
+                        movement.SourceLineId,
+                        PostingPurpose = movement.SourceLineId is null ? null : "REVERSAL",
+                        PostingGeneration = movement.SourceLineId is null ? (int?)null : movement.PostingGeneration ?? 1,
+                        PostingLeg = movement.SourceLineId is null ? (int?)null : movement.PostingLeg ?? 1,
+                        OriginalId = movement.StockTransactionId
                     }, tx);
             }
 

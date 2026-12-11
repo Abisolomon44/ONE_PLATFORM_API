@@ -538,7 +538,7 @@ public class ProductUnitService : IProductUnitService
 public interface IProductService
 {
     Task<PaginatedResult<ProductDto>> GetPagedAsync(long companyId, int pageNumber, int pageSize, string search);
-    Task<ProductDto> GetByIdAsync(long id);
+    Task<ProductDto> GetByIdAsync(long id, long companyId);
     Task<string> GetNextCodeAsync();
     Task<ProductDto> CreateAsync(long companyId, CreateProductRequest request);
     Task<ProductDto> UpdateAsync(long id, long companyId, UpdateProductRequest request);
@@ -606,12 +606,12 @@ public class ProductService : IProductService
         };
     }
 
-    public async Task<ProductDto> GetByIdAsync(long id)
+    public async Task<ProductDto> GetByIdAsync(long id, long companyId)
     {
-        var entity = await _repository.GetByIdAsync(id)
+        var entity = await _repository.GetByIdAsync(id, companyId)
             ?? throw new NotFoundException($"Product '{id}' was not found.");
         var dto = ToDto(entity);
-        await EnrichAsync(_currentUser.CompanyId, new List<ProductDto> { dto });
+        await EnrichAsync(companyId, new List<ProductDto> { dto });
         return dto;
     }
 
@@ -663,7 +663,7 @@ public class ProductService : IProductService
 
     public async Task<ProductDto> UpdateAsync(long id, long companyId, UpdateProductRequest request)
     {
-        var entity = await _repository.GetByIdAsync(id)
+        var entity = await _repository.GetByIdAsync(id, companyId)
             ?? throw new NotFoundException($"Product '{id}' was not found.");
 
         var code = string.IsNullOrWhiteSpace(request.ProductCode)
@@ -695,7 +695,11 @@ public class ProductService : IProductService
         entity.EntityId = request.EntityId;
         entity.ModifiedBy = _currentUser.UserId;
 
-        await _repository.UpdateAsync(entity);
+        if (entity.CompanyId != companyId)
+            throw new NotFoundException($"Product '{id}' was not found.");
+
+        if (!await _repository.UpdateAsync(entity, companyId))
+            throw new NotFoundException($"Product '{id}' was not found.");
         await _auditService.WriteAsync("Product", id.ToString(), "Update", _currentUser.Username);
         var dto = ToDto(entity);
         await EnrichAsync(companyId, new List<ProductDto> { dto });
@@ -704,9 +708,11 @@ public class ProductService : IProductService
 
     public async Task<bool> DeleteAsync(long id, long companyId)
     {
-        var entity = await _repository.GetByIdAsync(id)
+        var entity = await _repository.GetByIdAsync(id, companyId)
             ?? throw new NotFoundException($"Product '{id}' was not found.");
         var result = await _repository.SoftDeleteAsync(id, companyId, _currentUser.UserId);
+        if (!result)
+            throw new NotFoundException($"Product '{id}' was not found.");
         await _auditService.WriteAsync("Product", id.ToString(), "Delete", _currentUser.Username);
         return result;
     }

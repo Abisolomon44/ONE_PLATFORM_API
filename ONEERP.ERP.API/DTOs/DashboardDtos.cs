@@ -12,6 +12,9 @@ public class DashboardDto
     public string? PlanName { get; set; }
     public DateTime? SubscriptionEnd { get; set; }
     public int TotalUsers { get; set; }
+    public int MaxUsers { get; set; }
+    public int TotalCompanies { get; set; }
+    public int MaxCompanies { get; set; }
     public int ActiveUsers { get; set; }
     public int TotalRoles { get; set; }
     public List<RecentUserDto> RecentUsers { get; set; } = new();

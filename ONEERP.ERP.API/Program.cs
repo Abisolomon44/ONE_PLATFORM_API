@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using FluentValidation;
+using Finbuckle.MultiTenant;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
@@ -42,7 +44,7 @@ builder.Services.AddSwaggerGen(c =>
     {
         Title = "ONE ERP Tenant API",
         Version = "v1",
-        Description = "Tenant-scoped ERP API. Use the X-Tenant-Code header to target a tenant database."
+        Description = "Tenant-scoped ERP API. Authenticated requests use the tenant in the validated access token."
     });
     c.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
     {
@@ -71,12 +73,25 @@ builder.Services.AddSwaggerGen(c =>
 
 builder.Services.AddMemoryCache();
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddHttpClient("seaweedfs", client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddScoped<IFileStorageProvider, SeaweedFileStorageProvider>();
+builder.Services.AddScoped<FileManagementService>();
+builder.Services.AddScoped<BarcodeManagementService>();
 
 // Data infrastructure
 builder.Services.AddSingleton<IPlatformDbConnectionFactory, PlatformDbConnectionFactory>();
 builder.Services.AddScoped<ISqlHelper, SqlHelper>();
 builder.Services.AddScoped<ITenantConnectionResolver, TenantConnectionResolver>();
 builder.Services.AddScoped<TenantAccessor>();
+builder.Services.AddScoped<IReferenceIntegrityGuard, ReferenceIntegrityGuard>();
+// Username-only login resolves its tenant in AuthService. Once authenticated,
+// Finbuckle uses only the signed tenant claim and the live platform tenant store.
+builder.Services.AddMultiTenant<OneErpTenantInfo>()
+    .WithDelegateStrategy(context => Task.FromResult(
+        (context as HttpContext)?.User.Identity?.IsAuthenticated == true
+            ? (context as HttpContext)?.User.FindFirst(ClaimTypes.TenantCode)?.Value
+            : null))
+    .WithStore<PlatformTenantStore>(ServiceLifetime.Scoped);
 
 // Repositories
 builder.Services.AddScoped<IUserRepository, UserRepository>();
@@ -88,8 +103,10 @@ builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
     builder.Services.AddScoped<IBusinessTypeRepository, BusinessTypeRepository>();
     builder.Services.AddScoped<IBusinessPartnerRoleRepository, BusinessPartnerRoleRepository>();
     builder.Services.AddScoped<IBusinessPartnerRepository, BusinessPartnerRepository>();
+    builder.Services.AddScoped<IPartnerGroupRepository, PartnerGroupRepository>();
     builder.Services.AddScoped<IIndustryTypeRepository, IndustryTypeRepository>();
 builder.Services.AddScoped<ICompanyGroupRepository, CompanyGroupRepository>();
+builder.Services.AddScoped<IBusinessCategoryRepository, BusinessCategoryRepository>();
 builder.Services.AddScoped<ICountryRepository, CountryRepository>();
 builder.Services.AddScoped<IStateRepository, StateRepository>();
 builder.Services.AddScoped<ICityRepository, CityRepository>();
@@ -109,6 +126,9 @@ builder.Services.AddScoped<IPOSOperationsRepository, POSOperationsRepository>();
 builder.Services.AddScoped<IPOSOperationsService, POSOperationsService>();
 builder.Services.AddScoped<IInventoryRepository, InventoryRepository>();
 builder.Services.AddScoped<IInventoryService, InventoryService>();
+builder.Services.AddScoped<IPurchaseSettingsService, PurchaseSettingsService>();
+builder.Services.AddScoped<IPurchaseOrderService, PurchaseOrderService>();
+builder.Services.AddScoped<IGoodsReceiptService, GoodsReceiptService>();
 builder.Services.AddScoped<ISalesService, SalesService>();
 builder.Services.AddScoped<ISalesReportRepository, SalesReportRepository>();
 builder.Services.AddScoped<ISalesReportService, SalesReportService>();
@@ -125,6 +145,7 @@ builder.Services.AddScoped<IPaymentMethodDetailRepository, PaymentMethodDetailRe
 builder.Services.AddScoped<IPaymentMethodDetailService, PaymentMethodDetailService>();
 builder.Services.AddScoped<IPaymentRepository, PaymentRepository>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
+builder.Services.AddHostedService<RecurringExpenseWorker>();
 builder.Services.AddScoped<IAddressTypeRepository, AddressTypeRepository>();
 builder.Services.AddScoped<IContactTypeRepository, ContactTypeRepository>();
 builder.Services.AddScoped<IDocumentTypeRepository, DocumentTypeRepository>();
@@ -158,23 +179,36 @@ builder.Services.AddScoped<ICounterAssignmentRepository, CounterAssignmentReposi
 // Services
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IRoleService, RoleService>();
 builder.Services.AddScoped<ICompanyService, CompanyService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<ISettingsService, SettingsService>();
+builder.Services.AddScoped<INumberSeriesService, NumberSeriesService>();
 builder.Services.AddScoped<IProfileService, ProfileService>();
 builder.Services.AddScoped<ICurrentUser, CurrentUser>();
 builder.Services.AddScoped<IDataScopeResolver, DataScopeResolver>();
 builder.Services.AddScoped<IAuditService, AuditService>();
+builder.Services.AddScoped<IAuditLogQueryRepository, AuditLogQueryRepository>();
+builder.Services.AddScoped<IAuditLogQueryService, AuditLogQueryService>();
+
+// Notification module: one scoped instance serves both the read service and
+// the publisher that business services call after their commit.
+builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
+builder.Services.AddScoped<NotificationService>();
+builder.Services.AddScoped<INotificationService>(sp => sp.GetRequiredService<NotificationService>());
+builder.Services.AddScoped<INotificationPublisher>(sp => sp.GetRequiredService<NotificationService>());
     builder.Services.AddScoped<IBusinessTypeService, BusinessTypeService>();
     builder.Services.AddScoped<IBusinessPartnerRoleService, BusinessPartnerRoleService>();
     builder.Services.AddScoped<IBusinessPartnerService, BusinessPartnerService>();
+    builder.Services.AddScoped<IPartnerGroupService, PartnerGroupService>();
     builder.Services.AddScoped<IIndustryTypeService, IndustryTypeService>();
 builder.Services.AddScoped<IStoreTypeService, StoreTypeService>();
 builder.Services.AddScoped<IOperatorTypeService, OperatorTypeService>();
 builder.Services.AddScoped<ISourceService, SourceService>();
 builder.Services.AddScoped<ICompanyGroupService, CompanyGroupService>();
+builder.Services.AddScoped<IBusinessCategoryService, BusinessCategoryService>();
 builder.Services.AddScoped<ICountryService, CountryService>();
 builder.Services.AddScoped<IStateService, StateService>();
 builder.Services.AddScoped<ICityService, CityService>();
@@ -237,6 +271,7 @@ builder.Services.AddScoped<IProductSubCategoryService, ProductSubCategoryService
 builder.Services.AddScoped<IProductBrandService, ProductBrandService>();
 builder.Services.AddScoped<IProductUnitService, ProductUnitService>();
 builder.Services.AddScoped<IProductService, ProductService>();
+builder.Services.AddScoped<IBatchAProductFoundationService, BatchAProductFoundationService>();
 
 builder.Services.AddScoped<ITaxTypeSystemRepository, TaxTypeSystemRepository>();
 builder.Services.AddScoped<ITaxTypeSystemService, TaxTypeSystemService>();
@@ -378,6 +413,8 @@ app.UseSwagger();
 app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "ONE ERP Tenant API v1"));
 
 app.UseAuthentication();
+// This strategy reads HttpContext.User, so resolution follows JWT validation.
+app.UseMultiTenant();
 app.UseMiddleware<TenantContextMiddleware>();
 app.UseAuthorization();
 

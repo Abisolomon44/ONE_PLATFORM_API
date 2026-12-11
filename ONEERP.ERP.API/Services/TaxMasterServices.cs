@@ -150,9 +150,7 @@ public class TaxService : ITaxService
 
     public async Task<TaxDto> CreateAsync(long companyId, CreateTaxRequest request)
     {
-        var code = string.IsNullOrWhiteSpace(request.TaxCode)
-            ? await _repo.GetNextCodeAsync(companyId)
-            : request.TaxCode.Trim().ToUpper();
+        var code = await _repo.GetNextCodeAsync(companyId);
         if (await _repo.CodeInUseAsync(companyId, code))
             throw new DomainException($"Tax code '{code}' is already in use.");
 
@@ -179,13 +177,8 @@ public class TaxService : ITaxService
     public async Task<TaxDto> UpdateAsync(long id, long companyId, UpdateTaxRequest request)
     {
         var e = await _repo.GetByIdAsync(id) ?? throw new NotFoundException($"Tax '{id}' was not found.");
-        var code = string.IsNullOrWhiteSpace(request.TaxCode) ? e.TaxCode : request.TaxCode.Trim().ToUpper();
-        if (code != e.TaxCode && await _repo.CodeInUseAsync(companyId, code, id))
-            throw new DomainException($"Tax code '{code}' is already in use.");
-
         e.BranchId = request.BranchId;
         e.TaxTypeSystemId = request.TaxTypeSystemId;
-        e.TaxCode = code;
         e.TaxName = request.TaxName.Trim();
         e.TaxRate = request.TaxRate;
         e.IsInclusive = request.IsInclusive;

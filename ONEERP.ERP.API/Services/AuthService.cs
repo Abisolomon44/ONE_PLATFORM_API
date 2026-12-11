@@ -9,8 +9,10 @@ namespace ONEERP.ERP.API.Services;
 
 public interface IAuthService
 {
-    Task<LoginResponse> LoginAsync(string username, string password);
-    Task<LoginResponse> RefreshAsync(string username, string refreshToken);
+    Task<LoginResponse> LoginAsync(string username, string password, string? tenantCode = null);
+    Task<LoginResponse> RefreshAsync(string username, string refreshToken, int? companyId = null, string? tenantCode = null);
+    Task<IReadOnlyList<CompanyChoiceDto>> GetSelectableCompaniesAsync(int userId);
+    Task<LoginResponse> SwitchCompanyAsync(int userId, int tenantId, string username, string refreshToken, int companyId);
     Task<bool> LogoutAsync(string refreshToken);
 }
 
@@ -21,6 +23,7 @@ public class AuthService : IAuthService
     private readonly IUserRepository _userRepository;
     private readonly IRoleRepository _roleRepository;
     private readonly ICompanyRepository _companyRepository;
+    private readonly IBusinessCategoryRepository _businessCategoryRepository;
     private readonly IRefreshTokenRepository _refreshTokenRepository;
     private readonly ITokenService _tokenService;
     private readonly IAuditService _auditService;
@@ -43,6 +46,7 @@ public class AuthService : IAuthService
         IUserRepository userRepository,
         IRoleRepository roleRepository,
         ICompanyRepository companyRepository,
+        IBusinessCategoryRepository businessCategoryRepository,
         IRefreshTokenRepository refreshTokenRepository,
         ITokenService tokenService,
         IAuditService auditService,
@@ -64,6 +68,7 @@ public class AuthService : IAuthService
         _userRepository = userRepository;
         _roleRepository = roleRepository;
         _companyRepository = companyRepository;
+        _businessCategoryRepository = businessCategoryRepository;
         _refreshTokenRepository = refreshTokenRepository;
         _tokenService = tokenService;
         _auditService = auditService;
@@ -81,24 +86,70 @@ public class AuthService : IAuthService
         _permissionCache = permissionCache;
     }
 
-    public async Task<LoginResponse> LoginAsync(string username, string password)
+    public async Task<LoginResponse> LoginAsync(string username, string password, string? tenantCode = null)
     {
         username = username.Trim();
 
-        var tenantCode = await _resolver.ResolveTenantCodeByUsernameAsync(username)
-            ?? throw new UnauthorizedAccess("Invalid username or password.");
+        tenantCode = string.Equals(username, "oneerp", StringComparison.OrdinalIgnoreCase)
+            ? tenantCode?.Trim()
+            : await _resolver.ResolveTenantCodeByUsernameAsync(username);
+        if (string.IsNullOrWhiteSpace(tenantCode))
+            throw new UnauthorizedAccess("Invalid username or password.");
 
-        var tenant = await _resolver.ResolveTenantAsync(tenantCode);
+        TenantSession tenant;
+        try
+        {
+            tenant = await _resolver.ResolveTenantAsync(tenantCode);
+        }
+        catch (DomainException)
+        {
+            throw new UnauthorizedAccess("Invalid username or password.");
+        }
         _accessor.TenantCode = tenant.TenantCode;
         _accessor.ConnectionString = tenant.ConnectionString;
 
         var user = await _userRepository.GetByUsernameAsync(username);
 
         if (user is null || !BCrypt.Net.BCrypt.Verify(password, user.PasswordHash))
+        {
+            // Recorded before the exception so failed sign-ins are auditable.
+            // The password is never written; only the attempted username.
+            await _auditService.WriteEventAsync(new AuditEvent
+            {
+                EntityType = "User",
+                EntityId = user?.UserId.ToString(),
+                Action = "LoginFailed",
+                ModuleCode = AuditModules.Security,
+                EventType = AuditEventTypes.Security,
+                Outcome = AuditOutcomes.Failure,
+                Reason = user is null ? "Unknown username." : "Invalid password.",
+                ErrorCode = "AUTH_INVALID_CREDENTIALS",
+                PerformedBy = username,
+                ActorDisplayName = user?.FullName
+            });
+
             throw new UnauthorizedAccess("Invalid username or password.");
+        }
 
         if (user.Status != ONEERP.Shared.Constants.EntityStatus.Active)
+        {
+            await _auditService.WriteEventAsync(new AuditEvent
+            {
+                EntityType = "User",
+                EntityId = user.UserId.ToString(),
+                Action = "LoginFailed",
+                ModuleCode = AuditModules.Security,
+                EventType = AuditEventTypes.Security,
+                Outcome = AuditOutcomes.Failure,
+                Reason = "User account is not active.",
+                ErrorCode = "AUTH_INACTIVE",
+                PerformedBy = username,
+                ActorUserId = user.UserId,
+                ActorDisplayName = user.FullName
+            });
+
             throw new UnauthorizedAccess("User account is not active.");
+        }
 
         var roles = await _roleRepository.GetRolesForUserAsync(user.UserId);
         var permissions = await ResolveAllPermissionsAsync(user.UserId);
@@ -160,17 +211,41 @@ public class AuthService : IAuthService
         await _permissionCache.SetAsync(resolvedPermissions);
 
         await _userRepository.UpdateLastLoginAsync(user.UserId);
-        await _auditService.WriteAsync("User", user.UserId.ToString(), "Login", user.Username);
+        await _auditService.WriteEventAsync(new AuditEvent
+        {
+            EntityType = "User",
+            EntityId = user.UserId.ToString(),
+            Action = "Login",
+            ModuleCode = AuditModules.Security,
+            EventType = AuditEventTypes.Security,
+            Outcome = AuditOutcomes.Success,
+            PerformedBy = user.Username,
+            ActorUserId = user.UserId,
+            ActorDisplayName = user.FullName,
+            CompanyId = user.CompanyId
+        });
 
         return await BuildLoginResponseAsync(tenant, user, company, roles, permissions);
     }
 
-    public async Task<LoginResponse> RefreshAsync(string username, string refreshToken)
+    public async Task<LoginResponse> RefreshAsync(string username, string refreshToken, int? companyId = null, string? tenantCode = null)
     {
-        var tenantCode = await _resolver.ResolveTenantCodeByUsernameAsync(username.Trim())
-            ?? throw new UnauthorizedAccess("Invalid or expired refresh token.");
+        tenantCode = string.Equals(username.Trim(), "oneerp", StringComparison.OrdinalIgnoreCase)
+            ? tenantCode?.Trim()
+            : await _resolver.ResolveTenantCodeByUsernameAsync(username.Trim());
+        if (string.IsNullOrWhiteSpace(tenantCode))
+            throw new UnauthorizedAccess("Invalid or expired refresh token.");
 
-        var tenant = await _resolver.ResolveTenantAsync(tenantCode);
+        TenantSession tenant;
+        try
+        {
+            tenant = await _resolver.ResolveTenantAsync(tenantCode);
+        }
+        catch (DomainException)
+        {
+            // A deleted or disabled tenant cannot keep an existing session alive.
+            throw new UnauthorizedAccess("Session expired. Please sign in again.");
+        }
         _accessor.TenantCode = tenant.TenantCode;
         _accessor.ConnectionString = tenant.ConnectionString;
 
@@ -184,13 +259,16 @@ public class AuthService : IAuthService
         if (user is null || user.Status != ONEERP.Shared.Constants.EntityStatus.Active)
             throw new UnauthorizedAccess("User account is no longer active.");
 
+        var selectedCompanyId = companyId ?? user.CompanyId;
+        var selectable = await GetSelectableCompaniesForUserAsync(user);
+        var company = selectable.FirstOrDefault(c => c.Id == selectedCompanyId)
+            ?? throw new UnauthorizedAccess("You do not have access to this company.");
+
         var refreshDays = int.Parse(_configuration["Jwt:RefreshTokenDays"] ?? "7");
         await _refreshTokenRepository.ExtendExpiryAsync(refreshToken, DateTime.UtcNow.AddDays(refreshDays));
 
         var roles = await _roleRepository.GetRolesForUserAsync(user.UserId);
         var permissions = await ResolveAllPermissionsAsync(user.UserId);
-        var company = await _companyRepository.GetByIdAsync(user.CompanyId)
-            ?? throw new DomainException("Company not found for this user.");
 
         // Resolve effective data scope and populate cache
         var effectiveScope = await ResolveEffectiveDataScopeAsync(user.UserId);
@@ -237,7 +315,7 @@ public class AuthService : IAuthService
         {
             UserId = user.UserId,
             TenantId = tenant.TenantId,
-            CompanyId = user.CompanyId,
+            CompanyId = selectedCompanyId,
             PermissionCodes = new HashSet<string>(permissions, StringComparer.OrdinalIgnoreCase),
             DataScopes = allDataScopes,
             UserOverrides = activeOverrides,
@@ -246,7 +324,7 @@ public class AuthService : IAuthService
         };
         await _permissionCache.SetAsync(resolvedPermissions);
 
-        var accessToken = _tokenService.GenerateAccessToken(user, tenant, roles.ToList(), permissions.ToList());
+        var accessToken = _tokenService.GenerateAccessToken(user, tenant, roles.ToList(), permissions.ToList(), selectedCompanyId);
 
         return new LoginResponse
         {
@@ -256,7 +334,7 @@ public class AuthService : IAuthService
             User = new UserDto
             {
                 UserId = user.UserId,
-                CompanyId = user.CompanyId,
+                CompanyId = selectedCompanyId,
                 Username = user.Username,
                 FullName = user.FullName,
                 Email = user.Email,
@@ -273,8 +351,79 @@ public class AuthService : IAuthService
         };
     }
 
+    public async Task<IReadOnlyList<CompanyChoiceDto>> GetSelectableCompaniesAsync(int userId)
+    {
+        var user = await _userRepository.GetByIdAsync(userId);
+        if (user is null || user.Status != ONEERP.Shared.Constants.EntityStatus.Active)
+            throw new UnauthorizedAccess("User account is no longer active.");
+        var companies = await GetSelectableCompaniesForUserAsync(user);
+        var categories = (await _businessCategoryRepository.GetAllAsync(true))
+            .ToDictionary(c => c.BusinessCategoryId, c => c.Name);
+        return companies.Select(c => new CompanyChoiceDto(c.Id, c.CompanyCode, c.CompanyName,
+            c.BusinessCategoryId.HasValue ? categories.GetValueOrDefault(c.BusinessCategoryId.Value) : null)).ToList();
+    }
+
+    public async Task<LoginResponse> SwitchCompanyAsync(int userId, int tenantId, string username, string refreshToken, int companyId)
+    {
+        var stored = await _refreshTokenRepository.GetByTokenAsync(refreshToken);
+        if (stored is null || stored.UserId != userId || stored.IsRevoked || stored.ExpiryDate <= DateTime.UtcNow)
+            throw new UnauthorizedAccess("Invalid or expired refresh token.");
+        var user = await _userRepository.GetByIdAsync(userId);
+        if (user is null || !string.Equals(user.Username, username, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccess("Invalid session.");
+        var tenantCode = _accessor.TenantCode;
+        var tenant = tenantCode is null ? null : await _resolver.ResolveTenantAsync(tenantCode);
+        if (tenant is null || tenant.TenantId != tenantId)
+            throw new UnauthorizedAccess("Invalid tenant context.");
+        return await RefreshAsync(username, refreshToken, companyId, tenantCode);
+    }
+
+    private async Task<IReadOnlyList<Company>> GetSelectableCompaniesForUserAsync(User user)
+    {
+        var roles = (await _roleRepository.GetRolesForUserAsync(user.UserId)).ToList();
+        var unrestricted = user.IsSuperAdmin || roles.Any(r =>
+            string.Equals(r.Name, "SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(r.Name, "Administrator", StringComparison.OrdinalIgnoreCase));
+        if (unrestricted)
+            return (await _companyRepository.GetAccessibleAsync(user.UserId, null))
+                .Where(c => !c.IsBlocked).ToList();
+
+        var ids = new HashSet<int> { user.CompanyId };
+        foreach (var role in roles)
+        {
+            foreach (var scope in await _dataScopeRepo.GetByRoleAsync(role.RoleId))
+                if (scope.IsActive && scope.CanView && scope.CompanyId.HasValue)
+                    ids.Add(scope.CompanyId.Value);
+        }
+        var now = DateTime.UtcNow;
+        foreach (var scope in await _userDataScopeOverrideRepo.GetByUserAsync(user.UserId))
+            if (scope.IsActive && scope.Allow && scope.EffectiveFrom <= now &&
+                (scope.EffectiveTo is null || scope.EffectiveTo > now) &&
+                string.Equals(scope.ScopeType, "Company", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(scope.ScopeValue, out var id) && id > 0)
+                ids.Add(id);
+        return (await _companyRepository.GetAccessibleAsync(user.UserId, ids))
+            .Where(c => !c.IsBlocked).ToList();
+    }
+
     public async Task<bool> LogoutAsync(string refreshToken)
-        => await _refreshTokenRepository.RevokeAsync(refreshToken);
+    {
+        var revoked = await _refreshTokenRepository.RevokeAsync(refreshToken);
+
+        if (revoked)
+        {
+            await _auditService.WriteEventAsync(new AuditEvent
+            {
+                EntityType = "User",
+                Action = "Logout",
+                ModuleCode = AuditModules.Security,
+                EventType = AuditEventTypes.Security,
+                Outcome = AuditOutcomes.Success
+            });
+        }
+
+        return revoked;
+    }
 
     private async Task<IEnumerable<string>> ResolveAllPermissionsAsync(int userId)
     {

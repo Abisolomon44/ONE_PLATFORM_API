@@ -104,7 +104,7 @@ public class CompaniesController : BaseController
     }
 
     [HttpDelete("{id:int}")]
-    [Permission(Permissions.CompaniesEdit)]
+    [Permission(Permissions.CompaniesDelete)]
     public async Task<IActionResult> Delete(int id)
     {
         await _companyService.DeleteAsync(id);

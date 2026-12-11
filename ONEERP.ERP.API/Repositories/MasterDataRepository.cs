@@ -147,8 +147,8 @@ public class IndustryTypeRepository : TenantRepositoryBase, IIndustryTypeReposit
         try
         {
             const string sql = @"
-                INSERT INTO dbo.IndustryTypes ([Name], [Description], SortOrder, IsActive, CreatedBy, CreatedDate, ModifiedBy, ModifiedDate)
-                VALUES (@Name, @Description, @SortOrder, @IsActive, @CreatedBy, SYSUTCDATETIME(), @ModifiedBy, SYSUTCDATETIME());
+                INSERT INTO dbo.IndustryTypes ([Name], [Description], SortOrder, IsActive, BusinessTypeId, CreatedBy, CreatedDate, ModifiedBy, ModifiedDate)
+                VALUES (@Name, @Description, @SortOrder, @IsActive, @BusinessTypeId, @CreatedBy, SYSUTCDATETIME(), @ModifiedBy, SYSUTCDATETIME());
                 SELECT CAST(SCOPE_IDENTITY() AS int);";
             return await Sql.QuerySingleOrDefaultAsync<int>(conn, sql, entity, transaction);
         }
@@ -170,6 +170,7 @@ public class IndustryTypeRepository : TenantRepositoryBase, IIndustryTypeReposit
                     [Description] = @Description,
                     SortOrder = @SortOrder,
                     IsActive = @IsActive,
+                    BusinessTypeId = @BusinessTypeId,
                     ModifiedBy = @ModifiedBy,
                     ModifiedDate = SYSUTCDATETIME()
                 WHERE IndustryTypeId = @IndustryTypeId;";
@@ -794,6 +795,120 @@ public class BusinessPartnerRepository : TenantRepositoryBase, IBusinessPartnerR
         {
             if (own) conn.Dispose();
         }
+    }
+}
+
+public interface IBusinessCategoryRepository
+{
+    Task<IEnumerable<BusinessCategory>> GetAllAsync(bool includeInactive = false);
+    Task<IEnumerable<BusinessCategory>> GetPagedAsync(int pageNumber, int pageSize, string search);
+    Task<int> CountAsync(string search);
+    Task<BusinessCategory?> GetByIdAsync(int id);
+    Task<BusinessCategory?> GetByNameAsync(string name);
+    Task<bool> IsReferencedByCompanyAsync(int id);
+    Task<int> InsertAsync(BusinessCategory entity, IDbConnection? connection = null, IDbTransaction? transaction = null);
+    Task<bool> UpdateAsync(BusinessCategory entity, IDbConnection? connection = null, IDbTransaction? transaction = null);
+    Task<bool> SetStatusAsync(int id, bool isActive, string? modifiedBy, IDbConnection? connection = null, IDbTransaction? transaction = null);
+    Task<bool> SoftDeleteAsync(int id, string? modifiedBy, IDbConnection? connection = null, IDbTransaction? transaction = null);
+}
+
+public class BusinessCategoryRepository : TenantRepositoryBase, IBusinessCategoryRepository
+{
+    public BusinessCategoryRepository(ISqlHelper sql, TenantAccessor accessor, IPlatformDbConnectionFactory platformFactory)
+        : base(sql, accessor, platformFactory) { }
+
+    public async Task<IEnumerable<BusinessCategory>> GetAllAsync(bool includeInactive = false)
+    {
+        using var connection = OpenTenant();
+        var query = includeInactive
+            ? "SELECT * FROM dbo.BusinessCategories WHERE IsDeleted = 0 ORDER BY SortOrder, [Name]"
+            : "SELECT * FROM dbo.BusinessCategories WHERE IsDeleted = 0 AND IsActive = 1 ORDER BY SortOrder, [Name]";
+        return await Sql.QueryAsync<BusinessCategory>(connection, query);
+    }
+
+    public async Task<IEnumerable<BusinessCategory>> GetPagedAsync(int pageNumber, int pageSize, string search)
+    {
+        using var connection = OpenTenant();
+        const string query = @"SELECT * FROM dbo.BusinessCategories
+            WHERE IsDeleted = 0 AND ([Name] LIKE @search OR ISNULL([Description], '') LIKE @search)
+            ORDER BY SortOrder, [Name]
+            OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY;";
+        return await Sql.QueryAsync<BusinessCategory>(connection, query, new { search = $"%{search}%", offset = (pageNumber - 1) * pageSize, pageSize });
+    }
+
+    public async Task<int> CountAsync(string search)
+    {
+        using var connection = OpenTenant();
+        return await Sql.QuerySingleOrDefaultAsync<int>(connection,
+            "SELECT COUNT(1) FROM dbo.BusinessCategories WHERE IsDeleted = 0 AND ([Name] LIKE @search OR ISNULL([Description], '') LIKE @search)",
+            new { search = $"%{search}%" });
+    }
+
+    public async Task<BusinessCategory?> GetByIdAsync(int id)
+    {
+        using var connection = OpenTenant();
+        return await Sql.QuerySingleOrDefaultAsync<BusinessCategory>(connection,
+            "SELECT * FROM dbo.BusinessCategories WHERE BusinessCategoryId = @id AND IsDeleted = 0", new { id });
+    }
+
+    public async Task<BusinessCategory?> GetByNameAsync(string name)
+    {
+        using var connection = OpenTenant();
+        return await Sql.QuerySingleOrDefaultAsync<BusinessCategory>(connection,
+            "SELECT * FROM dbo.BusinessCategories WHERE [Name] = @name AND IsDeleted = 0", new { name });
+    }
+
+    public async Task<bool> IsReferencedByCompanyAsync(int id)
+    {
+        using var connection = OpenTenant();
+        return await Sql.QuerySingleOrDefaultAsync<int>(connection,
+            "SELECT COUNT(1) FROM dbo.Companies WHERE BusinessCategoryId = @id AND IsDeleted = 0", new { id }) > 0;
+    }
+
+    public async Task<int> InsertAsync(BusinessCategory entity, IDbConnection? connection = null, IDbTransaction? transaction = null)
+    {
+        var conn = connection ?? OpenTenant(); var own = connection is null;
+        try
+        {
+            const string query = @"INSERT INTO dbo.BusinessCategories ([Name], [Description], SortOrder, IsActive, BusinessTypeId, IndustryTypeId, CreatedBy, CreatedDate, ModifiedBy, ModifiedDate)
+                VALUES (@Name, @Description, @SortOrder, @IsActive, @BusinessTypeId, @IndustryTypeId, @CreatedBy, SYSUTCDATETIME(), @ModifiedBy, SYSUTCDATETIME());
+                SELECT CAST(SCOPE_IDENTITY() AS int);";
+            return await Sql.QuerySingleOrDefaultAsync<int>(conn, query, entity, transaction);
+        }
+        finally { if (own) conn.Dispose(); }
+    }
+
+    public async Task<bool> UpdateAsync(BusinessCategory entity, IDbConnection? connection = null, IDbTransaction? transaction = null)
+    {
+        var conn = connection ?? OpenTenant(); var own = connection is null;
+        try
+        {
+            const string query = @"UPDATE dbo.BusinessCategories SET [Name] = @Name, [Description] = @Description,
+                SortOrder = @SortOrder, IsActive = @IsActive, BusinessTypeId = @BusinessTypeId, IndustryTypeId = @IndustryTypeId, ModifiedBy = @ModifiedBy, ModifiedDate = SYSUTCDATETIME()
+                WHERE BusinessCategoryId = @BusinessCategoryId AND IsDeleted = 0;";
+            return await Sql.ExecuteAsync(conn, query, entity, transaction) > 0;
+        }
+        finally { if (own) conn.Dispose(); }
+    }
+
+    public async Task<bool> SetStatusAsync(int id, bool isActive, string? modifiedBy, IDbConnection? connection = null, IDbTransaction? transaction = null)
+    {
+        var conn = connection ?? OpenTenant(); var own = connection is null;
+        try
+        {
+            return await Sql.ExecuteAsync(conn, "UPDATE dbo.BusinessCategories SET IsActive = @isActive, ModifiedBy = @modifiedBy, ModifiedDate = SYSUTCDATETIME() WHERE BusinessCategoryId = @id AND IsDeleted = 0", new { id, isActive, modifiedBy }, transaction) > 0;
+        }
+        finally { if (own) conn.Dispose(); }
+    }
+
+    public async Task<bool> SoftDeleteAsync(int id, string? modifiedBy, IDbConnection? connection = null, IDbTransaction? transaction = null)
+    {
+        var conn = connection ?? OpenTenant(); var own = connection is null;
+        try
+        {
+            return await Sql.ExecuteAsync(conn, "UPDATE dbo.BusinessCategories SET IsDeleted = 1, IsActive = 0, ModifiedBy = @modifiedBy, ModifiedDate = SYSUTCDATETIME() WHERE BusinessCategoryId = @id AND IsDeleted = 0", new { id, modifiedBy }, transaction) > 0;
+        }
+        finally { if (own) conn.Dispose(); }
     }
 }
 

@@ -3,7 +3,7 @@ namespace ONEERP.ERP.API.DTOs;
 public record CreateUserRequest(
     string Username,
     string FullName,
-    string Email,
+    string? Email,
     string? Mobile,
     string Password,
     List<int> RoleIds,
@@ -11,10 +11,11 @@ public record CreateUserRequest(
 
 public record UpdateUserRequest(
     string FullName,
-    string Email,
+    string? Email,
     string? Mobile,
     List<int> RoleIds,
-    string Status);
+    string Status,
+    byte[]? ConcurrencyVersion = null);
 
 public record ResetUserPasswordRequest(string Password);
 
@@ -32,4 +33,5 @@ public class UserWithRolesDto
     public DateTime CreatedDate { get; set; }
     public List<int> RoleIds { get; set; } = new();
     public List<string> RoleNames { get; set; } = new();
+    public byte[]? ConcurrencyVersion { get; set; }
 }

@@ -45,7 +45,8 @@ public class DocumentPreviewHtml
         sb.Append(".section{position:absolute;overflow:visible}");
         sb.Append(".element{position:absolute;overflow:hidden;font-size:3.2mm;line-height:1.25}");
         sb.Append(".element .wrap{width:100%;height:100%;overflow:hidden;word-wrap:break-word;overflow-wrap:break-word;}");
-        sb.Append("table.itab{border-collapse:collapse;table-layout:fixed;width:100%;height:100%;font-size:2.8mm}");
+        sb.Append("table.itab{border-collapse:collapse;table-layout:fixed;width:100%;font-size:3mm}");
+        sb.Append("table.itab thead{background:#102d49;color:#fff}");
         sb.Append("table.itab th,table.itab td{border:0.2mm solid #999;padding:1mm;overflow:hidden;");
         sb.Append("word-wrap:break-word;overflow-wrap:break-word}");
         sb.Append("table.itab tr.empty td{border:none}");
@@ -132,7 +133,7 @@ public class DocumentPreviewHtml
             inner = RenderItemTable(element, data);
         }
         else if (element.ComponentId > 0
-            && ComponentTypeOf(element, componentTypes) is "IMAGE" or "LOGO" or "SIGNATURE")
+            && ComponentTypeOf(element, componentTypes) is "IMAGE" or "LOGO")
         {
             var src = Resolve("Company.LogoUrl", data) ?? string.Empty;
             inner = string.IsNullOrWhiteSpace(src)
