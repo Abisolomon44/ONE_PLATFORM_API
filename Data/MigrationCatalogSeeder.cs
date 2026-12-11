@@ -148,6 +148,22 @@ public sealed class MigrationCatalogSeeder(IDbConnectionFactory connectionFactor
             VALUES (10, N'ERP-010-STOCK-POSTING-IDENTITY', N'Add stable stock posting identities', N'erp_migration_010_stock_posting_identity.sql', N'Adds source-line posting identity and reversal uniqueness to stock transactions.', 1, N'system');
         """;
 
+    private const string RegisterBusinessClassificationMigrationSql = """
+        IF EXISTS (SELECT 1 FROM dbo.Migrations
+                   WHERE Version = 11 AND MigrationCode <> N'ERP-011-BUSINESS-CLASSIFICATION')
+            THROW 51112, 'Tenant migration version 11 is already assigned to another migration.', 1;
+        IF EXISTS (SELECT 1 FROM dbo.Migrations
+                   WHERE MigrationCode = N'ERP-011-BUSINESS-CLASSIFICATION'
+                     AND (Version <> 11 OR ScriptName <> N'erp_migration_011_business_classification_relationships.sql'))
+            THROW 51113, 'ERP-011-BUSINESS-CLASSIFICATION is registered with unexpected metadata.', 1;
+        IF NOT EXISTS (SELECT 1 FROM dbo.Migrations
+                       WHERE MigrationCode = N'ERP-011-BUSINESS-CLASSIFICATION')
+            INSERT INTO dbo.Migrations (Version, MigrationCode, MigrationName, ScriptName, [Description], IsActive, CreatedBy)
+            VALUES (11, N'ERP-011-BUSINESS-CLASSIFICATION', N'Link business types, industries, and categories',
+                    N'erp_migration_011_business_classification_relationships.sql',
+                    N'Adds nullable parent columns, checked foreign keys, a matching industry/category constraint, and lookup indexes.', 1, N'system');
+        """;
+
     public async Task EnsureRegisteredAsync(CancellationToken cancellationToken = default)
     {
         using var connection = connectionFactory.CreatePlatformConnection();
@@ -180,6 +196,9 @@ public sealed class MigrationCatalogSeeder(IDbConnectionFactory connectionFactor
             cancellationToken: cancellationToken));
         await connection.ExecuteAsync(new CommandDefinition(
             RegisterStockPostingIdentityMigrationSql,
+            cancellationToken: cancellationToken));
+        await connection.ExecuteAsync(new CommandDefinition(
+            RegisterBusinessClassificationMigrationSql,
             cancellationToken: cancellationToken));
     }
 }

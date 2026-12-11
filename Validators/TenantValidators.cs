@@ -10,6 +10,9 @@ public class CreateTenantRequestValidator : AbstractValidator<DTOs.CreateTenantR
     {
         RuleFor(x => x.TenantName).NotEmpty().MaximumLength(200);
         RuleFor(x => x.CompanyName).NotEmpty().MaximumLength(200);
+        RuleFor(x => x.BusinessTypeName).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.IndustryTypeName).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.BusinessCategoryName).NotEmpty().MaximumLength(150);
         RuleFor(x => x.ContactEmail).EmailAddress().When(x => !string.IsNullOrWhiteSpace(x.ContactEmail));
         RuleFor(x => x.TenantCode).NotEmpty().MaximumLength(50)
             .Matches("^[A-Za-z0-9_-]+$").WithMessage("Tenant code may only contain letters, digits, underscores and hyphens.");
@@ -20,6 +23,8 @@ public class CreateTenantRequestValidator : AbstractValidator<DTOs.CreateTenantR
         RuleFor(x => x.PlanId).GreaterThan(0).WithMessage("A plan must be selected.");
         RuleFor(x => x.AdminUsername).NotEmpty().MaximumLength(100)
             .Matches("^[A-Za-z0-9_]+$").WithMessage("Admin username may only contain letters, digits and underscores.");
+        RuleFor(x => x.AdminUsername).Must(name => !string.Equals(name, "oneerp", StringComparison.OrdinalIgnoreCase))
+            .WithMessage("The username 'oneerp' is reserved for the default SuperAdmin.");
         RuleFor(x => x.AdminPassword).NotEmpty().MinimumLength(8).MaximumLength(128)
             .Must(password => password is not null && password.Any(char.IsUpper)).WithMessage("Admin password must contain an uppercase letter.")
             .Must(password => password is not null && password.Any(char.IsLower)).WithMessage("Admin password must contain a lowercase letter.")

@@ -32,3 +32,5 @@ public record UpdateSubscriptionRequest(
     DateTime EndDate,
     decimal Amount,
     string Status);
+
+public record ExtendSubscriptionRequest(DateTime NewEndDate, string? Reason = null);

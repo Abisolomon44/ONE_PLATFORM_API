@@ -132,7 +132,7 @@ public class TenantMigrationService : ITenantMigrationService
                             ? definition.Version <= currentVersion ? "APPLIED" : MigrationStatus.Pending
                             : scriptName.Equals("erp_full.sql", StringComparison.OrdinalIgnoreCase) ? "BASELINE"
                             : scriptName.Equals("erp_demo_data.sql", StringComparison.OrdinalIgnoreCase) || scriptName.Equals("erp_purchase_demo_seed.sql", StringComparison.OrdinalIgnoreCase) ? "DEMO DATA"
-                            : (scriptName.Equals("platform_schema.sql", StringComparison.OrdinalIgnoreCase) || scriptName.Equals("platform_common_masters.sql", StringComparison.OrdinalIgnoreCase)) ? "PLATFORM"
+                            : IsPlatformScript(scriptName) ? "PLATFORM"
                             : scriptName.StartsWith("erp_migration_", StringComparison.OrdinalIgnoreCase) ? "UNREGISTERED"
                             : "SQL FILE"
                     };
@@ -142,6 +142,15 @@ public class TenantMigrationService : ITenantMigrationService
                 .ToList()
         };
     }
+
+    private static bool IsPlatformScript(string scriptName) =>
+        scriptName.Equals("platform_version_control.sql", StringComparison.OrdinalIgnoreCase)
+        || scriptName.Equals("platform_legacy_columns_compatibility.sql", StringComparison.OrdinalIgnoreCase)
+        || scriptName.Equals("platform_schema.sql", StringComparison.OrdinalIgnoreCase)
+        || scriptName.Equals("platform_common_masters.sql", StringComparison.OrdinalIgnoreCase)
+        || scriptName.Equals("platform_state_city_master.sql", StringComparison.OrdinalIgnoreCase)
+        || scriptName.Equals("india_state_city_seed.sql", StringComparison.OrdinalIgnoreCase)
+        || scriptName.Equals("platform_support_core.sql", StringComparison.OrdinalIgnoreCase);
 
     /* ------------------------------------------------------------------ */
     /* Run                                                                 */

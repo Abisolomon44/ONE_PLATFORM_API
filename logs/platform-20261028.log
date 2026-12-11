@@ -1,6 +1,0 @@
-2026-10-28 08:32:54.831 +05:30 [INF] Tenant migration catalog is ready
-2026-10-28 08:32:55.678 +05:30 [INF] ONE ERP Platform API starting
-2026-10-28 08:32:56.484 +05:30 [WRN] The WebRootPath was not found: D:\Old\Migrate\Atrifcial Intellegience\AWS\ERP\ONEERP.Platform.API\wwwroot. Static files may be unavailable.
-2026-10-28 08:32:59.145 +05:30 [INF] HTTP GET /swagger/index.html responded 200 in 250.5594 ms
-2026-10-28 08:32:59.201 +05:30 [INF] HTTP GET /swagger/index.js responded 200 in 34.3173 ms
-2026-10-28 08:33:00.139 +05:30 [INF] HTTP GET /swagger/v1/swagger.json responded 200 in 531.6109 ms

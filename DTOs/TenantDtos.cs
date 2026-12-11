@@ -51,7 +51,10 @@ public record CreateTenantRequest(
     string? TimeZoneCode = null,
     string? DateFormat = null,
     string? TimeFormat = null,
-    string? NumberFormat = null);
+    string? NumberFormat = null,
+    string? BusinessTypeName = null,
+    string? IndustryTypeName = null,
+    string? BusinessCategoryName = null);
 
 public record UpdateTenantRequest(
     string TenantName,

@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using ONEERP.Platform.API.Data;
+using ONEERP.Platform.API.DTOs;
 using ONEERP.Platform.API.Services;
 using ONEERP.Shared.Models;
 
@@ -31,8 +32,10 @@ public sealed class PlatformAdminController : ControllerBase
     private readonly ITenantDatabaseResolver _tenantDatabaseResolver;
     private readonly ITenantService _tenantService;
     private readonly IMigrationScriptProvider _migrationScripts;
+    private readonly IPlatformSettingsService _platformSettings;
+    private readonly IPlatformTimeContextService _platformTimeContext;
 
-    public PlatformAdminController(IDbConnectionFactory connections, ICurrentUser user, IAuditService audit, IConfiguration configuration, IWebHostEnvironment environment, ITenantDatabaseResolver tenantDatabaseResolver, ITenantService tenantService, IMigrationScriptProvider migrationScripts)
+    public PlatformAdminController(IDbConnectionFactory connections, ICurrentUser user, IAuditService audit, IConfiguration configuration, IWebHostEnvironment environment, ITenantDatabaseResolver tenantDatabaseResolver, ITenantService tenantService, IMigrationScriptProvider migrationScripts, IPlatformSettingsService platformSettings, IPlatformTimeContextService platformTimeContext)
     {
         _connections = connections;
         _user = user;
@@ -42,6 +45,8 @@ public sealed class PlatformAdminController : ControllerBase
         _tenantDatabaseResolver = tenantDatabaseResolver;
         _tenantService = tenantService;
         _migrationScripts = migrationScripts;
+        _platformSettings = platformSettings;
+        _platformTimeContext = platformTimeContext;
     }
 
     [HttpPost("settings/logo")]
@@ -107,7 +112,15 @@ public sealed class PlatformAdminController : ControllerBase
     [HttpGet("states/{stateId:int}")]
     [HttpGet("cities")]
     [HttpGet("cities/{cityId:int}")]
+    [HttpGet("business-types")]
+    [HttpGet("business-types/{businessTypeId:int}")]
+    [HttpGet("industry-types")]
+    [HttpGet("industry-types/{industryTypeId:int}")]
+    [HttpGet("business-categories")]
+    [HttpGet("business-categories/{businessCategoryId:int}")]
     [HttpGet("settings")]
+    [HttpGet("settings/general")]
+    [HttpGet("settings/regional")]
     [HttpGet("subscription-policies")]
     [HttpGet("usage")]
     [HttpGet("roles")]
@@ -140,18 +153,33 @@ public sealed class PlatformAdminController : ControllerBase
     [HttpGet("compliance/policies")]
     [HttpGet("system/health")]
     [HttpGet("system/migrations")]
+    [HttpGet("settings/time-context")]
     [HttpGet("system/backups/policies")]
     [HttpGet("maintenance")]
+    [HttpGet("maintenance/windows")]
     [HttpGet("maintenance/history")]
     [HttpGet("support/settings")]
     [HttpGet("announcements")]
     [HttpGet("announcements/{announcementId:long}")]
     public async Task<IActionResult> Get([FromQuery] int page = 1, [FromQuery] int pageSize = 25, [FromQuery] string? search = null,
-        [FromQuery] string? sortBy = null, [FromQuery] bool sortDescending = true, [FromQuery] bool? isActive = null)
+        [FromQuery] string? sortBy = null, [FromQuery] bool sortDescending = true, [FromQuery] bool? isActive = null,
+        [FromQuery] int? countryId = null, [FromQuery] int? stateId = null)
     {
         var path = PlatformRelativePath();
         if (!AuthorizePath(path, HttpMethods.Get)) return StatusCode(StatusCodes.Status403Forbidden, ApiResponse.Fail("You do not have permission to view this platform resource."));
         var parts = Parts(path);
+
+        if (Eq(parts, "maintenance", "windows") && (page < 1 || pageSize < 1 || pageSize > 100))
+            return BadRequest(ApiResponse.Fail("Page must be at least 1 and PageSize must be between 1 and 100."));
+        if (Eq(parts, "maintenance", "windows"))
+            await ExpireMaintenanceWindowsAsync();
+
+        if (Eq(parts, "settings", "general"))
+            return Ok(ApiResponse<GeneralDefaultsDto>.Ok(await _platformSettings.GetGeneralAsync()));
+        if (Eq(parts, "settings", "regional"))
+            return Ok(ApiResponse<RegionalSettingsDto>.Ok(await _platformSettings.GetRegionalAsync()));
+        if (Eq(parts, "settings", "time-context"))
+            return Ok(ApiResponse<PlatformTimeContextDto>.Ok(await _platformTimeContext.GetAsync()));
 
         if (Eq(parts, "roles"))
             return await GetPlatformRolesAsync();
@@ -171,7 +199,27 @@ public sealed class PlatformAdminController : ControllerBase
 
         var route = Resolve(parts);
         if (route is null) return NotFound(ApiResponse.Fail("Unknown platform API resource."));
-        return await SelectAsync(route, page, pageSize, search, sortBy, sortDescending, isActive);
+        return await SelectAsync(route, page, pageSize, search, sortBy, sortDescending, isActive, countryId, stateId);
+    }
+
+    private async Task ExpireMaintenanceWindowsAsync()
+    {
+        using var db = _connections.CreatePlatformConnection();
+        db.Open();
+        using var tx = db.BeginTransaction();
+        var expired = (await Dapper.SqlMapper.QueryAsync<long>(db, @"
+            UPDATE dbo.MaintenanceWindows
+            SET Status = 'Expired'
+            OUTPUT inserted.MaintenanceWindowId
+            WHERE Status IN ('Scheduled','InProgress','Active')
+              AND EndsAt IS NOT NULL
+              AND EndsAt <= SYSUTCDATETIME();", transaction: tx)).ToArray();
+        foreach (var id in expired)
+            await Dapper.SqlMapper.ExecuteAsync(db, @"
+                INSERT dbo.MaintenanceHistory(MaintenanceWindowId, TenantId, Action, ActorId, ActionAt, Details)
+                SELECT MaintenanceWindowId, TenantId, 'Expire', 'system', SYSUTCDATETIME(), 'Automatically expired after EndsAt.'
+                FROM dbo.MaintenanceWindows WHERE MaintenanceWindowId=@id;", new { id }, tx);
+        tx.Commit();
     }
 
     [HttpPost("users")]
@@ -193,6 +241,15 @@ public sealed class PlatformAdminController : ControllerBase
     [HttpPost("cities")]
     [HttpPost("cities/{cityId:int}/activate")]
     [HttpPost("cities/{cityId:int}/deactivate")]
+    [HttpPost("business-types")]
+    [HttpPost("business-types/{businessTypeId:int}/activate")]
+    [HttpPost("business-types/{businessTypeId:int}/deactivate")]
+    [HttpPost("industry-types")]
+    [HttpPost("industry-types/{industryTypeId:int}/activate")]
+    [HttpPost("industry-types/{industryTypeId:int}/deactivate")]
+    [HttpPost("business-categories")]
+    [HttpPost("business-categories/{businessCategoryId:int}/activate")]
+    [HttpPost("business-categories/{businessCategoryId:int}/deactivate")]
     [HttpPost("users/{userId:int}/activate")]
     [HttpPost("users/{userId:int}/deactivate")]
     [HttpPost("security/sessions/{sessionId:long}/revoke")]
@@ -223,6 +280,10 @@ public sealed class PlatformAdminController : ControllerBase
     [HttpPost("system/migrations/run")]
     [HttpPost("system/backups")]
     [HttpPost("maintenance/windows")]
+    [HttpPost("maintenance/windows/{maintenanceWindowId:long}/start")]
+    [HttpPost("maintenance/windows/{maintenanceWindowId:long}/complete")]
+    [HttpPost("maintenance/windows/{maintenanceWindowId:long}/cancel")]
+    [HttpPost("maintenance/windows/{maintenanceWindowId:long}/extend")]
     [HttpPost("maintenance/enable")]
     [HttpPost("maintenance/disable")]
     [HttpPost("announcements")]
@@ -246,6 +307,10 @@ public sealed class PlatformAdminController : ControllerBase
             return Conflict(ApiResponse.Fail("No approved backup execution provider is configured."));
         if (Eq(parts, "system", "migrations", "run"))
             return await RunPlatformSchemaAsync(body);
+        if (Eq(parts, "maintenance", "windows"))
+            return await CreateMaintenanceWindowAsync(body);
+        if (parts.Length == 4 && Eq(parts[..2], "maintenance", "windows") && long.TryParse(parts[2], out var maintenanceWindowId))
+            return await TransitionMaintenanceWindowAsync(maintenanceWindowId, parts[3], body);
         if (parts.Length == 3 && Eq(parts[0], "tenants") && int.TryParse(parts[1], out var tenantId))
         {
             if (parts[2] == "provision")
@@ -263,6 +328,143 @@ public sealed class PlatformAdminController : ControllerBase
         return await InsertAsync(route, body);
     }
 
+    private async Task<IActionResult> CreateMaintenanceWindowAsync(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+            return BadRequest(ApiResponse.Fail("A maintenance JSON object is required."));
+        if (TryProperty(body, "CreatedBy", out _))
+            return BadRequest(ApiResponse.Fail("CreatedBy is set from the authenticated user and must not be supplied."));
+
+        var title = GetString(body, "Title")?.Trim();
+        var message = GetString(body, "Message")?.Trim();
+        var status = GetString(body, "Status")?.Trim() ?? "Draft";
+        var reason = GetString(body, "Reason")?.Trim();
+        if (string.IsNullOrWhiteSpace(title) || title.Length > 200)
+            return BadRequest(ApiResponse.Fail("Title is required and must be at most 200 characters."));
+        if (string.IsNullOrWhiteSpace(message) || message.Length > 1000)
+            return BadRequest(ApiResponse.Fail("Message is required and must be at most 1000 characters."));
+        if (reason?.Length > 500)
+            return BadRequest(ApiResponse.Fail("Reason must be at most 500 characters."));
+        if (status is not ("Draft" or "Scheduled"))
+            return BadRequest(ApiResponse.Fail("Initial status must be Draft or Scheduled."));
+
+        if (TryProperty(body, "Scope", out var scopeValue) && scopeValue.ValueKind != JsonValueKind.String)
+            return BadRequest(ApiResponse.Fail("Scope must be Global or Tenant."));
+        var scope = GetString(body, "Scope")?.Trim();
+        if (scope is not null && scope is not ("Global" or "Tenant"))
+            return BadRequest(ApiResponse.Fail("Scope must be Global or Tenant."));
+        int? tenantId = null;
+        if (TryProperty(body, "TenantId", out var tenantValue) && tenantValue.ValueKind != JsonValueKind.Null)
+        {
+            if (tenantValue.ValueKind != JsonValueKind.Number || !tenantValue.TryGetInt32(out var parsedTenantId) || parsedTenantId <= 0)
+                return BadRequest(ApiResponse.Fail("TenantId must be a positive integer."));
+            tenantId = parsedTenantId;
+        }
+        if (scope == "Tenant" && tenantId is null || scope == "Global" && tenantId is not null)
+            return BadRequest(ApiResponse.Fail("Scope and TenantId do not match."));
+
+        if (!TryMaintenanceInstant(body, "StartsAt", out var startsAt) ||
+            !TryMaintenanceInstant(body, "EndsAt", out var endsAt))
+            return BadRequest(ApiResponse.Fail("StartsAt and EndsAt must be valid ISO 8601 dates with a UTC offset."));
+        if (endsAt <= startsAt)
+            return BadRequest(ApiResponse.Fail("EndsAt must be after StartsAt."));
+        if (string.IsNullOrWhiteSpace(_user.Username))
+            return Unauthorized(ApiResponse.Fail("An authenticated platform user is required."));
+
+        using var db = _connections.CreatePlatformConnection();
+        db.Open();
+        using var tx = db.BeginTransaction();
+        if (tenantId is not null)
+        {
+            var exists = await Dapper.SqlMapper.ExecuteScalarAsync<int>(db,
+                "SELECT COUNT(1) FROM dbo.Tenants WHERE TenantId=@tenantId AND Status='Active' AND IsDeleted=0;",
+                new { tenantId }, tx);
+            if (exists == 0)
+                return BadRequest(ApiResponse.Fail("TenantId must reference an active tenant."));
+        }
+
+        var id = await Dapper.SqlMapper.ExecuteScalarAsync<long>(db, @"
+            INSERT dbo.MaintenanceWindows(TenantId, Title, Message, StartsAt, EndsAt, Status, Reason, CreatedBy)
+            VALUES (@tenantId, @title, @message, @startsAt, @endsAt, @status, @reason, @actor);
+            SELECT CAST(SCOPE_IDENTITY() AS bigint);",
+            new { tenantId, title, message, startsAt = startsAt.UtcDateTime, endsAt = endsAt.UtcDateTime,
+                status, reason, actor = _user.Username }, tx);
+        await Dapper.SqlMapper.ExecuteAsync(db, @"
+            INSERT dbo.ServiceAnnouncements(TenantId, Title, Message, StartsAt, EndsAt, Status, TargetAudience, CreatedBy)
+            VALUES (@tenantId, @title, @message, @startsAt, @endsAt, 'Published',
+                    CASE WHEN @tenantId IS NULL THEN 'Global' ELSE 'Tenant' END, @actor);",
+            new { tenantId, title = $"Maintenance: {title}", message, startsAt = startsAt.UtcDateTime, endsAt = endsAt.UtcDateTime, actor = _user.Username }, tx);
+        await Dapper.SqlMapper.ExecuteAsync(db, @"
+            INSERT dbo.MaintenanceHistory(MaintenanceWindowId, TenantId, Action, ActorId, ActionAt, Details)
+            VALUES (@id, @tenantId, 'Create', @actor, SYSUTCDATETIME(), @details);",
+            new { id, tenantId, actor = _user.Username,
+                details = JsonSerializer.Serialize(new { Status = status, StartsAt = startsAt.UtcDateTime, EndsAt = endsAt.UtcDateTime }) }, tx);
+        tx.Commit();
+        await _audit.WriteAsync("MaintenanceWindow", id.ToString(), "Create", _user.Username, tenantId);
+        return Ok(ApiResponse<object>.Ok(new { MaintenanceWindowId = id, Status = status }, "Maintenance window created."));
+    }
+
+    private static bool TryMaintenanceInstant(JsonElement body, string name, out DateTimeOffset instant)
+    {
+        instant = default;
+        var value = GetString(body, name);
+        return value is not null && Regex.IsMatch(value, @"(?:Z|[+-]\d{2}:\d{2})$", RegexOptions.IgnoreCase) &&
+            DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out instant);
+    }
+
+    private async Task<IActionResult> TransitionMaintenanceWindowAsync(long id, string action, JsonElement body)
+    {
+        if (action is not ("start" or "complete" or "cancel" or "extend"))
+            return NotFound(ApiResponse.Fail("Unknown maintenance lifecycle action."));
+
+        using var db = _connections.CreatePlatformConnection();
+        db.Open();
+        using var tx = db.BeginTransaction();
+        var current = await Dapper.SqlMapper.QueryFirstOrDefaultAsync<dynamic>(db, @"
+            SELECT MaintenanceWindowId, Status, StartsAt, EndsAt
+            FROM dbo.MaintenanceWindows WITH (UPDLOCK, ROWLOCK)
+            WHERE MaintenanceWindowId = @id;", new { id }, tx);
+        if (current is null) return NotFound(ApiResponse.Fail("Maintenance window was not found."));
+
+        var oldStatus = (string)current.Status;
+        var newStatus = action switch
+        {
+            "start" when oldStatus is "Scheduled" or "Draft" => "InProgress",
+            "complete" when oldStatus == "InProgress" => "Completed",
+            "cancel" when oldStatus is "Draft" or "Scheduled" => "Cancelled",
+            "extend" when oldStatus == "InProgress" => "InProgress",
+            _ => null
+        };
+        if (newStatus is null)
+            return Conflict(ApiResponse.Fail($"Cannot perform '{action}' while maintenance is '{oldStatus}'."));
+
+        DateTime? endAt = null;
+        if (action == "extend")
+        {
+            if (!TryProperty(body, "EndsAt", out var endValue) || endValue.ValueKind != JsonValueKind.String || !DateTime.TryParse(endValue.GetString(), out var parsedEnd))
+                return BadRequest(ApiResponse.Fail("A valid EndsAt value is required to extend maintenance."));
+            endAt = parsedEnd.ToUniversalTime();
+            if (endAt <= (DateTime)current.StartsAt) return BadRequest(ApiResponse.Fail("Maintenance end must be after its start."));
+        }
+
+        var sql = action switch
+        {
+            "start" => "UPDATE dbo.MaintenanceWindows SET Status='InProgress', StartsAt=COALESCE(StartsAt,SYSUTCDATETIME()) WHERE MaintenanceWindowId=@id;",
+            "complete" => "UPDATE dbo.MaintenanceWindows SET Status='Completed', EndsAt=COALESCE(EndsAt,SYSUTCDATETIME()) WHERE MaintenanceWindowId=@id;",
+            "cancel" => "UPDATE dbo.MaintenanceWindows SET Status='Cancelled' WHERE MaintenanceWindowId=@id;",
+            _ => "UPDATE dbo.MaintenanceWindows SET EndsAt=@endAt WHERE MaintenanceWindowId=@id;"
+        };
+        await Dapper.SqlMapper.ExecuteAsync(db, sql, new { id, endAt }, tx);
+        await Dapper.SqlMapper.ExecuteAsync(db, @"
+            INSERT dbo.MaintenanceHistory(MaintenanceWindowId, TenantId, Action, ActorId, ActionAt, Details)
+            SELECT MaintenanceWindowId, TenantId, @action, @actor, SYSUTCDATETIME(), @details
+            FROM dbo.MaintenanceWindows WHERE MaintenanceWindowId=@id;", new { id, action = action[..1].ToUpperInvariant() + action[1..], actor = _user.Username, details = JsonSerializer.Serialize(new { PreviousStatus = oldStatus, NewStatus = newStatus, EndAt = endAt }) }, tx);
+        tx.Commit();
+        await _audit.WriteAsync("MaintenanceWindow", id.ToString(), action, _user.Username);
+        return Ok(ApiResponse<object>.Ok(new { MaintenanceWindowId = id, Status = newStatus }, "Maintenance lifecycle operation completed."));
+    }
+
     private async Task<IActionResult> RunPlatformSchemaAsync(JsonElement body)
     {
         if (!TryProperty(body, "ConfirmSchemaChanges", out var confirmation) || confirmation.ValueKind != JsonValueKind.True)
@@ -273,23 +475,39 @@ public sealed class PlatformAdminController : ControllerBase
         var scriptName = TryProperty(body, "ScriptName", out var scriptValue) && scriptValue.ValueKind == JsonValueKind.String
             ? scriptValue.GetString()
             : "platform_schema.sql";
-        if (scriptName is not ("platform_legacy_columns_compatibility.sql" or "platform_schema.sql" or "platform_common_masters.sql" or "platform_state_city_master.sql" or "india_state_city_seed.sql"))
+        if (scriptName is not ("platform_legacy_columns_compatibility.sql" or "platform_schema.sql" or "platform_common_masters.sql" or "platform_state_city_master.sql" or "india_state_city_seed.sql" or "platform_support_core.sql" or "platform_version_control.sql"))
             return BadRequest(ApiResponse.Fail("Select an approved platform schema script."));
         var script = _migrationScripts.GetScript(scriptName);
         var batches = Regex.Split(script, @"(?im)^\s*GO\s*(?:--.*)?$")
             .Where(batch => !string.IsNullOrWhiteSpace(batch)).ToArray();
-        using var db = _connections.CreateMasterConnection();
+        using var db = _connections.CreatePlatformConnection();
         db.Open();
         var lockResult = await Dapper.SqlMapper.ExecuteScalarAsync<int>(db,
             "DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource=N'ONEERP_PLATFORM_SCHEMA_MIGRATION', @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=0; SELECT @result;");
         if (lockResult < 0) return Conflict(ApiResponse.Fail("A platform schema migration is already running."));
+        var lockHeld = true;
 
         var startedAt = DateTime.UtcNow;
+        var checksum = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(script))).ToLowerInvariant();
+        long? migrationRunId = null;
         try
         {
+            var trackingExists = await Dapper.SqlMapper.ExecuteScalarAsync<int>(db, "SELECT CASE WHEN OBJECT_ID(N'dbo.PlatformSchemaMigrationRuns',N'U') IS NULL THEN 0 ELSE 1 END;");
+            if (trackingExists == 1)
+                migrationRunId = await Dapper.SqlMapper.ExecuteScalarAsync<long>(db,
+                    "INSERT dbo.PlatformSchemaMigrationRuns(ScriptName,ScriptChecksumSha256,Status,BatchCount,StartedAtUtc,PerformedBy) OUTPUT INSERTED.MigrationRunId VALUES(@scriptName,@checksum,N'RUNNING',@count,@startedAt,@actor);",
+                    new { scriptName, checksum, count=batches.Length, startedAt, actor=_user.Username });
             foreach (var batch in batches)
                 await Dapper.SqlMapper.ExecuteAsync(db, batch, commandTimeout: 300);
             var completedAt = DateTime.UtcNow;
+            trackingExists = await Dapper.SqlMapper.ExecuteScalarAsync<int>(db, "SELECT CASE WHEN OBJECT_ID(N'dbo.PlatformSchemaMigrationRuns',N'U') IS NULL THEN 0 ELSE 1 END;");
+            if (trackingExists == 1)
+            {
+                if (migrationRunId.HasValue)
+                    await Dapper.SqlMapper.ExecuteAsync(db, "UPDATE dbo.PlatformSchemaMigrationRuns SET Status=N'SUCCEEDED',CompletedAtUtc=@completedAt WHERE MigrationRunId=@id;", new { completedAt, id=migrationRunId.Value });
+                else
+                    await Dapper.SqlMapper.ExecuteAsync(db, "INSERT dbo.PlatformSchemaMigrationRuns(ScriptName,ScriptChecksumSha256,Status,BatchCount,StartedAtUtc,CompletedAtUtc,PerformedBy) VALUES(@scriptName,@checksum,N'SUCCEEDED',@count,@startedAt,@completedAt,@actor);", new { scriptName, checksum, count=batches.Length, startedAt, completedAt, actor=_user.Username });
+            }
             await _audit.WriteAsync("PlatformSchema", "ONEERP_PLATFORM", "MigrationRun", _user.Username,
                 newValues: JsonSerializer.Serialize(new { BatchCount = batches.Length, StartedAt = startedAt, CompletedAt = completedAt }));
             return Ok(ApiResponse<object>.Ok(new
@@ -301,17 +519,38 @@ public sealed class PlatformAdminController : ControllerBase
         }
         catch (Exception ex)
         {
+            try
+            {
+                var trackingExists = await Dapper.SqlMapper.ExecuteScalarAsync<int>(db, "SELECT CASE WHEN OBJECT_ID(N'dbo.PlatformSchemaMigrationRuns',N'U') IS NULL THEN 0 ELSE 1 END;");
+                if (trackingExists == 1)
+                {
+                    var message = ex.Message.Length>1000 ? ex.Message[..1000] : ex.Message;
+                    if (migrationRunId.HasValue)
+                        await Dapper.SqlMapper.ExecuteAsync(db, "UPDATE dbo.PlatformSchemaMigrationRuns SET Status=N'FAILED',CompletedAtUtc=SYSUTCDATETIME(),ErrorType=@type,ErrorMessage=@message WHERE MigrationRunId=@id;", new { type=ex.GetType().Name, message, id=migrationRunId.Value });
+                    else
+                        await Dapper.SqlMapper.ExecuteAsync(db, "INSERT dbo.PlatformSchemaMigrationRuns(ScriptName,ScriptChecksumSha256,Status,BatchCount,StartedAtUtc,CompletedAtUtc,PerformedBy,ErrorType,ErrorMessage) VALUES(@scriptName,@checksum,N'FAILED',@count,@startedAt,SYSUTCDATETIME(),@actor,@type,@message);", new { scriptName, checksum, count=batches.Length, startedAt, actor=_user.Username, type=ex.GetType().Name, message });
+                }
+            }
+            catch { /* Preserve the original migration failure if tracking is unavailable. */ }
             await _audit.WriteAsync("PlatformSchema", "ONEERP_PLATFORM", "MigrationFailed", _user.Username,
                 newValues: JsonSerializer.Serialize(new { BatchCount = batches.Length, StartedAt = startedAt, Error = ex.GetType().Name }));
             throw;
         }
         finally
         {
-            await Dapper.SqlMapper.ExecuteAsync(db, "USE master; EXEC sys.sp_releaseapplock @Resource=N'ONEERP_PLATFORM_SCHEMA_MIGRATION', @LockOwner='Session';");
+            if (lockHeld)
+            {
+                // Release in the same database context in which the session lock
+                // was acquired. Switching to master changes the lock namespace.
+                await Dapper.SqlMapper.ExecuteAsync(db,
+                    "EXEC sys.sp_releaseapplock @Resource=N'ONEERP_PLATFORM_SCHEMA_MIGRATION', @LockOwner='Session';");
+            }
         }
     }
 
     [HttpPut("settings")]
+    [HttpPut("settings/general")]
+    [HttpPut("settings/regional")]
     [HttpPut("users/{userId:int}")]
     [HttpPut("countries/{countryId:int}")]
     [HttpPut("currencies/{currencyId:int}")]
@@ -319,6 +558,9 @@ public sealed class PlatformAdminController : ControllerBase
     [HttpPut("languages/{languageId:int}")]
     [HttpPut("states/{stateId:int}")]
     [HttpPut("cities/{cityId:int}")]
+    [HttpPut("business-types/{businessTypeId:int}")]
+    [HttpPut("industry-types/{industryTypeId:int}")]
+    [HttpPut("business-categories/{businessCategoryId:int}")]
     [HttpPut("tenants/{tenantId:int}/entitlements")]
     [HttpPut("plans/{planId:int}/features")]
     [HttpPut("subscription-policies")]
@@ -340,6 +582,19 @@ public sealed class PlatformAdminController : ControllerBase
         var path = PlatformRelativePath();
         if (!AuthorizePath(path, HttpMethods.Put)) return StatusCode(StatusCodes.Status403Forbidden, ApiResponse.Fail("You do not have permission to modify this platform resource."));
         var parts = Parts(path);
+
+        if (Eq(parts, "settings", "general"))
+        {
+            var request = JsonSerializer.Deserialize<UpdateGeneralDefaultsRequest>(body.GetRawText(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            if (request is null) return BadRequest(ApiResponse.Fail("General defaults are required."));
+            return Ok(ApiResponse<GeneralDefaultsDto>.Ok(await _platformSettings.UpdateGeneralAsync(request, _user.Username), "General defaults saved."));
+        }
+        if (Eq(parts, "settings", "regional"))
+        {
+            var request = JsonSerializer.Deserialize<UpdateRegionalSettingsRequest>(body.GetRawText(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            if (request is null) return BadRequest(ApiResponse.Fail("Regional settings are required."));
+            return Ok(ApiResponse<RegionalSettingsDto>.Ok(await _platformSettings.UpdateRegionalAsync(request, _user.Username), "Regional settings saved."));
+        }
 
         if (Eq(parts, "settings")) return await UpsertSettingsAsync(body);
         if (Eq(parts, "subscription-policies")) return await UpsertSingletonAsync("subscription-policies", body);
@@ -408,6 +663,10 @@ public sealed class PlatformAdminController : ControllerBase
     private bool AuthorizePath(string path, string method)
     {
         var parts = Parts(path);
+        if (method == HttpMethods.Get && parts.Length > 0 &&
+            (parts[0] is "business-types" or "industry-types" or "business-categories") &&
+            _user.HasPermission("platform.tenants.manage"))
+            return true;
         if (parts.Length > 0 && Eq(parts[0], "tenants"))
         {
             var detail = parts.Length > 2 ? parts[2].ToLowerInvariant() : string.Empty;
@@ -426,7 +685,7 @@ public sealed class PlatformAdminController : ControllerBase
         {
             "auth" => "platform.users.view",
             "users" => method == HttpMethods.Get ? "platform.users.view" : "platform.users.manage",
-            "countries" or "currencies" or "time-zones" or "languages" or "states" or "cities" => method == HttpMethods.Get ? "platform.commonmasters.view" : "platform.commonmasters.manage",
+            "countries" or "currencies" or "time-zones" or "languages" or "states" or "cities" or "business-types" or "industry-types" or "business-categories" => method == HttpMethods.Get ? "platform.commonmasters.view" : "platform.commonmasters.manage",
             "settings" => method == HttpMethods.Get ? "platform.settings.view" : "platform.settings.manage",
             "plans" => method == HttpMethods.Get ? "platform.plans.view" : "platform.plans.manage",
             "subscriptions" or "subscription-policies" => method == HttpMethods.Get ? "platform.subscriptions.view" : "platform.subscriptions.manage",
@@ -445,7 +704,7 @@ public sealed class PlatformAdminController : ControllerBase
         return _user.HasPermission(permission);
     }
 
-    private async Task<IActionResult> SelectAsync(ResourceRoute route, int page, int pageSize, string? search, string? sortBy, bool sortDescending, bool? isActive)
+    private async Task<IActionResult> SelectAsync(ResourceRoute route, int page, int pageSize, string? search, string? sortBy, bool sortDescending, bool? isActive, int? countryId, int? stateId)
     {
         page = Math.Max(page, 1);
         pageSize = Math.Clamp(pageSize, 1, 100);
@@ -458,6 +717,16 @@ public sealed class PlatformAdminController : ControllerBase
         if (route.ParentColumn is not null) { where.Add($"[{route.ParentColumn}] = @parentId"); args.Add("parentId", route.ParentId); }
         if (route.Spec.SoftDeleteColumn is not null)
             where.Add($"[{route.Spec.SoftDeleteColumn}] = {(route.Spec.SoftDeleteColumn == "IsDeleted" ? 0 : 1)}");
+        if (route.Spec.Table == "States" && countryId is > 0)
+        {
+            where.Add("[CountryId] = @countryId");
+            args.Add("countryId", countryId);
+        }
+        if (route.Spec.Table == "Cities" && stateId is > 0)
+        {
+            where.Add("[StateId] = @stateId");
+            args.Add("stateId", stateId);
+        }
         if (isActive.HasValue && route.Spec.ReadColumns.Contains("IsActive", StringComparer.OrdinalIgnoreCase))
         {
             where.Add("[IsActive] = @isActive");
@@ -497,6 +766,8 @@ public sealed class PlatformAdminController : ControllerBase
         var validationError = ValidatePayload(route.Spec.Table, body);
         if (validationError is not null) return BadRequest(ApiResponse.Fail(validationError));
         var values = ReadValues(body, route.Spec.WriteColumns);
+        if (route.Spec.Table == "ServiceAnnouncements")
+            values["CreatedBy"] = _user.Username;
         if (route.ParentColumn is not null)
         {
             if (values.TryGetValue(route.ParentColumn, out var supplied) && Convert.ToInt32(supplied) != route.ParentId)
@@ -563,6 +834,23 @@ public sealed class PlatformAdminController : ControllerBase
         db.Open();
         var updateMasterError = await ValidateMasterReferencesAsync(db, route.Spec.Table, values);
         if (updateMasterError is not null) return BadRequest(ApiResponse.Fail(updateMasterError));
+        if (route.Spec.Table == "IndustryTypes" && values.TryGetValue("BusinessTypeId", out var newBusinessTypeId))
+        {
+            var currentBusinessTypeId = await Dapper.SqlMapper.ExecuteScalarAsync<int?>(db,
+                "SELECT BusinessTypeId FROM dbo.IndustryTypes WHERE IndustryTypeId = @id;", new { id = route.Id });
+            if (currentBusinessTypeId is not null && currentBusinessTypeId != Convert.ToInt32(newBusinessTypeId))
+                return Conflict(ApiResponse.Fail("An existing Industry Type cannot be moved to another Business Type. Create a new Industry Type."));
+        }
+        if (route.Spec.Table == "BusinessCategories")
+        {
+            var currentParent = await Dapper.SqlMapper.QueryFirstOrDefaultAsync<(int? BusinessTypeId, int? IndustryTypeId)>(db,
+                "SELECT BusinessTypeId, IndustryTypeId FROM dbo.BusinessCategories WHERE BusinessCategoryId = @id;", new { id = route.Id });
+            if ((currentParent.BusinessTypeId is not null &&
+                 currentParent.BusinessTypeId != Convert.ToInt32(values["BusinessTypeId"])) ||
+                (currentParent.IndustryTypeId is not null &&
+                 currentParent.IndustryTypeId != Convert.ToInt32(values["IndustryTypeId"])))
+                return Conflict(ApiResponse.Fail("An existing Business Category cannot be moved to another parent. Create a new category."));
+        }
         if (await HasDuplicateMasterCodeAsync(db, route.Spec.Table, values, route.Id))
             return Conflict(ApiResponse.Fail("A record with this code already exists."));
         if (route.Spec.Table == "PlatformUsers" && values.TryGetValue("Role", out var roleValue))
@@ -1065,7 +1353,7 @@ public sealed class PlatformAdminController : ControllerBase
     private static bool IsCreateRoute(string[] parts)
     {
         var path = string.Join('/', parts);
-        return path is "users" or "countries" or "currencies" or "time-zones" or "languages" or "states" or "cities" or "tenant-defaults" or "billing/invoices" or "billing/providers"
+        return path is "users" or "countries" or "currencies" or "time-zones" or "languages" or "states" or "cities" or "business-types" or "industry-types" or "business-categories" or "tenant-defaults" or "billing/invoices" or "billing/providers"
             or "communication/providers" or "communication/templates" or "integrations/providers"
             or "webhooks" or "maintenance/windows" or "announcements";
     }
@@ -1074,7 +1362,7 @@ public sealed class PlatformAdminController : ControllerBase
     {
         if (parts.Length < 2 || !int.TryParse(parts[^1], out _)) return false;
         var path = string.Join('/', parts[..^1]);
-        return path is "users" or "countries" or "currencies" or "time-zones" or "languages" or "states" or "cities" or "tenant-defaults" or "billing/providers" or "communication/providers"
+        return path is "users" or "countries" or "currencies" or "time-zones" or "languages" or "states" or "cities" or "business-types" or "industry-types" or "business-categories" or "tenant-defaults" or "billing/providers" or "communication/providers"
             or "communication/templates" or "integrations/providers" or "webhooks" or "announcements";
     }
 
@@ -1099,6 +1387,9 @@ public sealed class PlatformAdminController : ControllerBase
         if (p[0] == "languages" && p.Length <= 2) return Spec("Languages", p.Length == 2 ? ParseId(p[1]) : null);
         if (p[0] == "states" && p.Length <= 2) return Spec("States", p.Length == 2 ? ParseId(p[1]) : null);
         if (p[0] == "cities" && p.Length <= 2) return Spec("Cities", p.Length == 2 ? ParseId(p[1]) : null);
+        if (p[0] == "business-types" && p.Length <= 2) return Spec("BusinessTypes", p.Length == 2 ? ParseId(p[1]) : null);
+        if (p[0] == "industry-types" && p.Length <= 2) return Spec("IndustryTypes", p.Length == 2 ? ParseId(p[1]) : null);
+        if (p[0] == "business-categories" && p.Length <= 2) return Spec("BusinessCategories", p.Length == 2 ? ParseId(p[1]) : null);
         if (p[0] == "settings" && p.Length == 1) return Spec("Settings");
         if (p[0] == "tenants" && p.Length >= 3 && int.TryParse(p[1], out var tenant))
         {
@@ -1147,6 +1438,9 @@ public sealed class PlatformAdminController : ControllerBase
             "Languages" => new ResourceSpec(table, "LanguageId", ["LanguageId", "LanguageCode", "LanguageName", "NativeName", "IsRightToLeft", "IsActive", "CreatedAt"], ["LanguageCode", "LanguageName", "NativeName", "IsRightToLeft", "IsActive"], null, ["LanguageCode", "LanguageName", "NativeName"]),
             "States" => new ResourceSpec(table, "StateId", ["StateId", "CountryId", "Name", "StateCode", "GSTStateCode", "IsActive", "CreatedBy", "CreatedDate", "ModifiedBy", "ModifiedDate"], ["CountryId", "Name", "StateCode", "GSTStateCode", "IsActive"], "IsDeleted", ["Name", "StateCode"]),
             "Cities" => new ResourceSpec(table, "CityId", ["CityId", "CountryId", "StateId", "Name", "PostalCode", "Latitude", "Longitude", "IsActive", "CreatedBy", "CreatedDate", "ModifiedBy", "ModifiedDate"], ["StateId", "Name", "PostalCode", "Latitude", "Longitude", "IsActive"], "IsDeleted", ["Name", "PostalCode"]),
+            "BusinessTypes" => new ResourceSpec(table, "BusinessTypeId", ["BusinessTypeId", "Name", "Description", "SortOrder", "IsActive"], ["Name", "Description", "SortOrder", "IsActive"], "IsDeleted", ["Name"]),
+            "IndustryTypes" => new ResourceSpec(table, "IndustryTypeId", ["IndustryTypeId", "BusinessTypeId", "Name", "Description", "SortOrder", "IsActive"], ["BusinessTypeId", "Name", "Description", "SortOrder", "IsActive"], "IsDeleted", ["Name"]),
+            "BusinessCategories" => new ResourceSpec(table, "BusinessCategoryId", ["BusinessCategoryId", "BusinessTypeId", "IndustryTypeId", "Name", "Description", "SortOrder", "IsActive"], ["BusinessTypeId", "IndustryTypeId", "Name", "Description", "SortOrder", "IsActive"], "IsDeleted", ["Name"]),
             "Tenants" => new ResourceSpec(table, "TenantId", ["TenantId", "TenantCode", "TenantName", "CompanyName", "DatabaseName", "PlanId", "ContactEmail", "AdminUsername", "Status", "CreatedDate", "ModifiedDate"], ["TenantName", "CompanyName", "PlanId", "ContactEmail", "Status", "ModifiedBy"], "IsDeleted", ["TenantCode", "TenantName", "CompanyName"]),
             "Plans" => new ResourceSpec(table, "PlanId", ["PlanId", "PlanCode", "PlanName", "Description", "CountryCode", "CountryName", "CurrencyCode", "MonthlyPrice", "AnnualPrice", "MaxUsers", "MaxCompanies", "IsActive", "CreatedDate", "ModifiedDate"], ["PlanCode", "PlanName", "Description", "CountryCode", "CountryName", "CurrencyCode", "MonthlyPrice", "AnnualPrice", "MaxUsers", "MaxCompanies", "IsActive"], "IsDeleted", ["PlanCode", "PlanName"]),
             "Subscriptions" => new ResourceSpec(table, "SubscriptionId", ["SubscriptionId", "TenantId", "PlanId", "StartDate", "EndDate", "Amount", "Status", "CreatedDate", "ModifiedDate"], ["TenantId", "PlanId", "StartDate", "EndDate", "Amount", "Status"], "IsDeleted", ["Status"]),
@@ -1261,6 +1555,16 @@ public sealed class PlatformAdminController : ControllerBase
             var issued = GetDate(body, "IssuedAt");
             if (due is not null && issued is not null && due < issued) return "DueAt cannot be earlier than IssuedAt.";
         }
+        if (table == "ServiceAnnouncements")
+        {
+            var title = GetString(body, "Title")?.Trim();
+            var message = GetString(body, "Message")?.Trim();
+            if (string.IsNullOrWhiteSpace(title)) return "Title is required.";
+            if (string.IsNullOrWhiteSpace(message)) return "Message is required.";
+            if (title.Length > 200) return "Title must be at most 200 characters.";
+            if (message.Length > 4000) return "Message must be at most 4000 characters.";
+            if (string.IsNullOrWhiteSpace(GetString(body, "Status"))) return "Status is required.";
+        }
         if (table == "BillingPayments")
         {
             var amount = GetDecimal(body, "Amount");
@@ -1337,6 +1641,41 @@ public sealed class PlatformAdminController : ControllerBase
             // CountryId always comes from the selected state, never from the client.
             values["CountryId"] = state.Value;
         }
+        if (table is "BusinessTypes" or "IndustryTypes" or "BusinessCategories")
+        {
+            if (!values.TryGetValue("Name", out var rawName) || string.IsNullOrWhiteSpace(rawName?.ToString()))
+                return "Name is required.";
+            var maxNameLength = table == "BusinessCategories" ? 150 : 100;
+            if (rawName.ToString()!.Trim().Length > maxNameLength) return $"Name must be at most {maxNameLength} characters.";
+            values["Name"] = rawName.ToString()!.Trim();
+            if (values.TryGetValue("Description", out var description) &&
+                (description?.ToString()?.Length ?? 0) > (table == "BusinessCategories" ? 500 : 250))
+                return "Description is too long.";
+            if (values.TryGetValue("SortOrder", out var sort) &&
+                (!int.TryParse(sort?.ToString(), out var order) || order < 0))
+                return "SortOrder must be a non-negative integer.";
+        }
+        if (table is "IndustryTypes" or "BusinessCategories")
+        {
+            if (!values.TryGetValue("BusinessTypeId", out var rawType) ||
+                !int.TryParse(rawType?.ToString(), out var businessTypeId) || businessTypeId <= 0)
+                return "Business Type is required.";
+            var businessExists = await Dapper.SqlMapper.ExecuteScalarAsync<int>(db,
+                "SELECT COUNT(1) FROM dbo.BusinessTypes WHERE BusinessTypeId = @businessTypeId AND IsDeleted = 0 AND IsActive = 1;",
+                new { businessTypeId });
+            if (businessExists == 0) return "Selected Business Type is unavailable.";
+        }
+        if (table == "BusinessCategories")
+        {
+            if (!values.TryGetValue("IndustryTypeId", out var rawIndustry) ||
+                !int.TryParse(rawIndustry?.ToString(), out var industryTypeId) || industryTypeId <= 0)
+                return "Industry Type is required.";
+            var businessTypeId = Convert.ToInt32(values["BusinessTypeId"]);
+            var industryExists = await Dapper.SqlMapper.ExecuteScalarAsync<int>(db,
+                "SELECT COUNT(1) FROM dbo.IndustryTypes WHERE IndustryTypeId = @industryTypeId AND BusinessTypeId = @businessTypeId AND IsDeleted = 0 AND IsActive = 1;",
+                new { industryTypeId, businessTypeId });
+            if (industryExists == 0) return "Selected Industry Type does not belong to the Business Type or is unavailable.";
+        }
         return null;
     }
 
@@ -1344,6 +1683,15 @@ public sealed class PlatformAdminController : ControllerBase
 
     private static async Task<bool> HasDuplicateMasterCodeAsync(System.Data.IDbConnection db, string table, IReadOnlyDictionary<string, object?> values, long? exceptId = null)
     {
+        if (table is "BusinessTypes" or "IndustryTypes" or "BusinessCategories")
+        {
+            if (!values.TryGetValue("Name", out var name) || name is null) return false;
+            var classificationIdColumn = table switch { "BusinessTypes" => "BusinessTypeId", "IndustryTypes" => "IndustryTypeId", _ => "BusinessCategoryId" };
+            var activeOnly = table == "BusinessCategories" ? " AND IsDeleted = 0" : "";
+            return await Dapper.SqlMapper.ExecuteScalarAsync<int>(db,
+                $"SELECT COUNT(1) FROM dbo.[{table}] WHERE [Name] = @name{activeOnly} AND (@exceptId IS NULL OR [{classificationIdColumn}] <> @exceptId);",
+                new { name = name.ToString()?.Trim(), exceptId }) > 0;
+        }
         if (table == "States")
         {
             if (!values.TryGetValue("StateCode", out var stateCode) || stateCode is null

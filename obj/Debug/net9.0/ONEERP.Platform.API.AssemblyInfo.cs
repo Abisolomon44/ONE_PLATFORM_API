@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("ONEERP.Platform.API")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+220ad28a8559763218f3cfdc2f008931eedba24f")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+f2fd7ac4ab5b81111cd1ee576d293b32162ef0ca")]
 [assembly: System.Reflection.AssemblyProductAttribute("ONEERP.Platform.API")]
 [assembly: System.Reflection.AssemblyTitleAttribute("ONEERP.Platform.API")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

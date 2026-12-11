@@ -76,9 +76,38 @@ public class SubscriptionsController : BaseController
         return Ok(ApiResponse<SubscriptionDto>.Ok(result, "Subscription updated successfully"));
     }
 
+    // Compatibility route for local proxies that reject PUT requests.
+    [HttpPost("{id:int}/update")]
+    [HttpPost("~/api/platform/subscriptions/{id:int}/update")]
+    [MigrationAuthorization("platform.subscriptions.manage")]
+    public async Task<IActionResult> UpdatePost(int id, [FromBody] UpdateSubscriptionRequest request)
+    {
+        var result = await _subscriptionService.UpdateAsync(id, request, _currentUser.Username);
+        return Ok(ApiResponse<SubscriptionDto>.Ok(result, "Subscription updated successfully"));
+    }
+
+    [HttpPost("{id:int}/extend")]
+    [HttpPost("~/api/platform/subscriptions/{id:int}/extend")]
+    [MigrationAuthorization("platform.subscriptions.manage")]
+    public async Task<IActionResult> Extend(int id, [FromBody] ExtendSubscriptionRequest request)
+    {
+        var result = await _subscriptionService.ExtendAsync(id, request, _currentUser.Username);
+        return Ok(ApiResponse<SubscriptionDto>.Ok(result, "Subscription expiry extended successfully"));
+    }
+
     [HttpDelete("{id:int}")]
     [MigrationAuthorization("platform.subscriptions.manage")]
     public async Task<IActionResult> Delete(int id)
+    {
+        await _subscriptionService.DeleteAsync(id, _currentUser.Username);
+        return Ok(ApiResponse.Ok("Subscription deleted successfully"));
+    }
+
+    // Compatibility route for local proxies that reject DELETE requests.
+    [HttpPost("{id:int}/delete")]
+    [HttpPost("~/api/platform/subscriptions/{id:int}/delete")]
+    [MigrationAuthorization("platform.subscriptions.manage")]
+    public async Task<IActionResult> DeletePost(int id)
     {
         await _subscriptionService.DeleteAsync(id, _currentUser.Username);
         return Ok(ApiResponse.Ok("Subscription deleted successfully"));

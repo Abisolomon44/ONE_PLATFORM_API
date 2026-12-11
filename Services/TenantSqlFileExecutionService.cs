@@ -36,8 +36,7 @@ public sealed class TenantSqlFileExecutionService(
         var fileName = Path.GetFileName(scriptName ?? string.Empty).Trim();
         if (!string.Equals(fileName, scriptName?.Trim(), StringComparison.Ordinal)
             || !scripts.ListAvailableScripts().Contains(fileName, StringComparer.OrdinalIgnoreCase)
-            || fileName.Equals("platform_schema.sql", StringComparison.OrdinalIgnoreCase)
-            || fileName.Equals("platform_common_masters.sql", StringComparison.OrdinalIgnoreCase))
+            || IsPlatformScript(fileName))
             throw new DomainException("Select an available tenant SQL file. Platform schema SQL cannot run against a tenant.", 400);
 
         var resolved = await resolver.ResolveAsync(tenantId, ct);
@@ -73,10 +72,14 @@ public sealed class TenantSqlFileExecutionService(
                 baselineParameters.Add("CompanyCode", resolved.Tenant.TenantCode);
                 baselineParameters.Add("CompanyName", resolved.Tenant.CompanyName ?? resolved.Tenant.TenantName);
                 baselineParameters.Add("CompanyEmail", resolved.Tenant.ContactEmail ?? string.Empty);
+                baselineParameters.Add("BusinessTypeName", "Retail");
+                baselineParameters.Add("IndustryTypeName", "Supermarket");
+                baselineParameters.Add("BusinessCategoryName", "Supermarket");
                 baselineParameters.Add("CurrencyCode", "USD");
                 baselineParameters.Add("AdminUsername", resolved.Tenant.AdminUsername ?? string.Empty);
                 baselineParameters.Add("AdminPasswordHash", resolved.Tenant.AdminPassword ?? string.Empty);
                 baselineParameters.Add("AdminFullName", resolved.Tenant.AdminUsername ?? "ERP Administrator");
+                baselineParameters.Add("SuperAdminPasswordHash", BCrypt.Net.BCrypt.HashPassword(TenantProvisioningOptions.DefaultSuperAdminPassword));
                 parameters = baselineParameters;
             }
 
@@ -105,4 +108,13 @@ public sealed class TenantSqlFileExecutionService(
             throw new DomainException($"SQL file '{fileName}' failed: {message}", 500);
         }
     }
+
+    private static bool IsPlatformScript(string fileName) =>
+        fileName.Equals("platform_version_control.sql", StringComparison.OrdinalIgnoreCase)
+        || fileName.Equals("platform_legacy_columns_compatibility.sql", StringComparison.OrdinalIgnoreCase)
+        || fileName.Equals("platform_schema.sql", StringComparison.OrdinalIgnoreCase)
+        || fileName.Equals("platform_common_masters.sql", StringComparison.OrdinalIgnoreCase)
+        || fileName.Equals("platform_state_city_master.sql", StringComparison.OrdinalIgnoreCase)
+        || fileName.Equals("india_state_city_seed.sql", StringComparison.OrdinalIgnoreCase)
+        || fileName.Equals("platform_support_core.sql", StringComparison.OrdinalIgnoreCase);
 }

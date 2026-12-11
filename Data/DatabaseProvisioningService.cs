@@ -11,9 +11,13 @@ namespace ONEERP.Platform.API.Data;
 /// </summary>
 public class TenantProvisioningOptions
 {
+    public const string DefaultSuperAdminPassword = "superadmin";
     public string CompanyCode { get; set; } = string.Empty;
     public string CompanyName { get; set; } = string.Empty;
     public string CompanyEmail { get; set; } = string.Empty;
+    public string BusinessTypeName { get; set; } = "Retail";
+    public string IndustryTypeName { get; set; } = "Supermarket";
+    public string BusinessCategoryName { get; set; } = "Supermarket";
     public string CurrencyCode { get; set; } = "USD";
     public string AdminUsername { get; set; } = string.Empty;
     public string AdminPasswordHash { get; set; } = string.Empty;
@@ -82,10 +86,14 @@ public class DatabaseProvisioningService : IDatabaseProvisioningService
             options.CompanyCode,
             options.CompanyName,
             options.CompanyEmail,
+            options.BusinessTypeName,
+            options.IndustryTypeName,
+            options.BusinessCategoryName,
             options.CurrencyCode,
             options.AdminUsername,
             options.AdminPasswordHash,
-            options.AdminFullName
+            options.AdminFullName,
+            SuperAdminPasswordHash = BCrypt.Net.BCrypt.HashPassword(TenantProvisioningOptions.DefaultSuperAdminPassword)
         }, commandTimeout: _commandTimeoutSeconds);
 
         _logger.LogInformation("Provisioned tenant schema and seed data for {Database}", databaseName);

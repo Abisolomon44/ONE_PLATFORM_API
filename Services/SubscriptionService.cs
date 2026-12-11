@@ -13,6 +13,7 @@ public interface ISubscriptionService
     Task<IEnumerable<SubscriptionDto>> GetByTenantIdAsync(int tenantId);
     Task<SubscriptionDto> CreateAsync(CreateSubscriptionRequest request, string? currentUser);
     Task<SubscriptionDto> UpdateAsync(int subscriptionId, UpdateSubscriptionRequest request, string? currentUser);
+    Task<SubscriptionDto> ExtendAsync(int subscriptionId, ExtendSubscriptionRequest request, string? currentUser);
     Task<bool> DeleteAsync(int subscriptionId, string? currentUser);
 }
 
@@ -98,6 +99,31 @@ public class SubscriptionService : ISubscriptionService
         await _repository.UpdateAsync(subscription);
         await _tenantRepository.UpdatePlanAsync(subscription.TenantId, request.PlanId, null, null);
         await _auditService.WriteAsync("Subscription", subscriptionId.ToString(), "Update", currentUser, subscription.TenantId);
+
+        return ToDto(subscription);
+    }
+
+    public async Task<SubscriptionDto> ExtendAsync(int subscriptionId, ExtendSubscriptionRequest request, string? currentUser)
+    {
+        var subscription = await _repository.GetByIdAsync(subscriptionId)
+            ?? throw new NotFoundException($"Subscription '{subscriptionId}' was not found.");
+
+        if (request.NewEndDate.Date <= subscription.EndDate.Date)
+            throw new DomainException("New expiry date must be later than the current expiry date.");
+
+        var previousEndDate = subscription.EndDate;
+        subscription.EndDate = request.NewEndDate;
+        subscription.ModifiedBy = currentUser;
+
+        await _repository.UpdateAsync(subscription);
+        await _auditService.WriteAsync(
+            "Subscription",
+            subscriptionId.ToString(),
+            "Extend",
+            currentUser,
+            subscription.TenantId,
+            oldValues: previousEndDate.ToString("O"),
+            newValues: request.NewEndDate.ToString("O") + (string.IsNullOrWhiteSpace(request.Reason) ? string.Empty : $"; Reason: {request.Reason.Trim()}"));
 
         return ToDto(subscription);
     }

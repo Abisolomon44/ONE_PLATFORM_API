@@ -3079,11 +3079,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "D:\\Old\\Migrate\\Atrifcial Intellegience\\AWS\\ERP\\ONEERP.Platform.API\\ONEERP.Platform.API.csproj",
+      "projectUniqueName": "D:\\Projects\\FinalProject\\WorkProjects\\AWS\\ERP\\ONEERP.Platform.API\\ONEERP.Platform.API.csproj",
       "projectName": "ONEERP.Platform.API",
-      "projectPath": "D:\\Old\\Migrate\\Atrifcial Intellegience\\AWS\\ERP\\ONEERP.Platform.API\\ONEERP.Platform.API.csproj",
+      "projectPath": "D:\\Projects\\FinalProject\\WorkProjects\\AWS\\ERP\\ONEERP.Platform.API\\ONEERP.Platform.API.csproj",
       "packagesPath": "C:\\Users\\abiso\\.nuget\\packages\\",
-      "outputPath": "D:\\Old\\Migrate\\Atrifcial Intellegience\\AWS\\ERP\\ONEERP.Platform.API\\obj\\",
+      "outputPath": "D:\\Projects\\FinalProject\\WorkProjects\\AWS\\ERP\\ONEERP.Platform.API\\obj\\",
       "projectStyle": "PackageReference",
       "fallbackFolders": [
         "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
@@ -3105,8 +3105,8 @@
         "net9.0": {
           "targetAlias": "net9.0",
           "projectReferences": {
-            "D:\\Old\\Migrate\\Atrifcial Intellegience\\AWS\\ERP\\ONEERP.Shared\\ONEERP.Shared.csproj": {
-              "projectPath": "D:\\Old\\Migrate\\Atrifcial Intellegience\\AWS\\ERP\\ONEERP.Shared\\ONEERP.Shared.csproj"
+            "D:\\Projects\\FinalProject\\WorkProjects\\AWS\\ERP\\ONEERP.Shared\\ONEERP.Shared.csproj": {
+              "projectPath": "D:\\Projects\\FinalProject\\WorkProjects\\AWS\\ERP\\ONEERP.Shared\\ONEERP.Shared.csproj"
             }
           }
         }

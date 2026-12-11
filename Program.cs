@@ -91,6 +91,11 @@ builder.Services.AddScoped<ITenantConnectionRepository, TenantConnectionReposito
 builder.Services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
 builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 builder.Services.AddScoped<ISettingsRepository, SettingsRepository>();
+builder.Services.AddScoped<IVersionControlRepository, VersionControlRepository>();
+builder.Services.AddScoped<IPlatformSettingsService, PlatformSettingsService>();
+builder.Services.AddScoped<IPlatformTimeContextService, PlatformTimeContextService>();
+builder.Services.AddHostedService<MaintenanceLifecycleWorker>();
+builder.Services.AddScoped<IVersionControlService, VersionControlService>();
 
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddSingleton<IPlatformPermissionResolver, PlatformPermissionResolver>();

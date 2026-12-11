@@ -1,4 +1,5 @@
 using System.Data;
+using Dapper;
 using Microsoft.Data.SqlClient;
 using ONEERP.Platform.API.Data;
 using ONEERP.Platform.API.DTOs;
@@ -32,6 +33,7 @@ public class TenantService : ITenantService
     private readonly IPlanRepository _planRepository;
     private readonly IDatabaseProvisioningService _provisioningService;
     private readonly IAuditService _auditService;
+    private readonly IPlatformSettingsService _platformSettings;
     private readonly ILogger<TenantService> _logger;
     private readonly string _serverName;
 
@@ -43,6 +45,7 @@ public class TenantService : ITenantService
         IPlanRepository planRepository,
         IDatabaseProvisioningService provisioningService,
         IAuditService auditService,
+        IPlatformSettingsService platformSettings,
         ILogger<TenantService> logger,
         IConfiguration configuration)
     {
@@ -53,6 +56,7 @@ public class TenantService : ITenantService
         _planRepository = planRepository;
         _provisioningService = provisioningService;
         _auditService = auditService;
+        _platformSettings = platformSettings;
         _logger = logger;
         _serverName = configuration["Provisioning:ServerName"] ?? "localhost";
     }
@@ -105,6 +109,30 @@ public class TenantService : ITenantService
         var databaseName = request.DatabaseName.Trim();
         var tenantCode = request.TenantCode.Trim().ToUpperInvariant();
         var adminUsername = request.AdminUsername.Trim().ToLowerInvariant();
+        if (adminUsername == "oneerp")
+            throw new DomainException("The username 'oneerp' is reserved for the default SuperAdmin.");
+        var businessTypeName = request.BusinessTypeName?.Trim();
+        var industryTypeName = request.IndustryTypeName?.Trim();
+        var businessCategoryName = request.BusinessCategoryName?.Trim();
+        if (string.IsNullOrWhiteSpace(businessTypeName) || string.IsNullOrWhiteSpace(industryTypeName)
+            || string.IsNullOrWhiteSpace(businessCategoryName))
+            throw new DomainException("Business Type, Industry Type and Business Category are required for the first company.");
+        using (var classificationDb = _factory.CreatePlatformConnection())
+        {
+            var validClassification = await classificationDb.ExecuteScalarAsync<int>(@"
+                SELECT COUNT(1)
+                FROM dbo.BusinessCategories c
+                JOIN dbo.IndustryTypes i ON i.IndustryTypeId = c.IndustryTypeId
+                    AND i.BusinessTypeId = c.BusinessTypeId
+                JOIN dbo.BusinessTypes b ON b.BusinessTypeId = c.BusinessTypeId
+                WHERE b.[Name] = @businessTypeName AND i.[Name] = @industryTypeName
+                    AND c.[Name] = @businessCategoryName
+                    AND b.IsActive = 1 AND i.IsActive = 1 AND c.IsActive = 1
+                    AND b.IsDeleted = 0 AND i.IsDeleted = 0 AND c.IsDeleted = 0;",
+                new { businessTypeName, industryTypeName, businessCategoryName });
+            if (validClassification == 0)
+                throw new DomainException("Select an active Business Type, Industry Type and Business Category from the platform masters.");
+        }
 
         if (await _tenantRepository.CodeExistsAsync(tenantCode))
             throw new DomainException($"Tenant code '{tenantCode}' is already in use.");
@@ -121,10 +149,17 @@ public class TenantService : ITenantService
         var plan = await _planRepository.GetByIdAsync(request.PlanId)
             ?? throw new NotFoundException($"Plan '{request.PlanId}' was not found.");
 
+        // Platform regional defaults are the effective fallback for new tenants.
+        // Explicit tenant values still take precedence.
+        var platformRegional = await _platformSettings.GetRegionalAsync();
+
         var companyName = request.CompanyName.Trim();
-        var companyCode = tenantCode;
+        // Every tenant starts with its own first company using the standard
+        // per-tenant sequence. Tenant databases are isolated, so COMP-001 is
+        // unique within each tenant while remaining predictable for users.
+        var companyCode = "COMP-001";
         var adminEmail = string.IsNullOrWhiteSpace(request.ContactEmail)
-            ? $"{adminUsername.ToLowerInvariant()}@{companyCode.ToLowerInvariant()}.com"
+            ? $"{adminUsername.ToLowerInvariant()}@{tenantCode.ToLowerInvariant()}.com"
             : request.ContactEmail.Trim();
         var adminPasswordHash = BCrypt.Net.BCrypt.HashPassword(request.AdminPassword);
 
@@ -147,16 +182,16 @@ public class TenantService : ITenantService
                      ContactEmail = request.ContactEmail,
                      AdminUsername = adminUsername,
                     AdminPassword = adminPasswordHash,
-                    CountryCode = request.CountryCode?.Trim().ToUpperInvariant(),
+                    CountryCode = (request.CountryCode ?? platformRegional.DefaultCountryCode)?.Trim().ToUpperInvariant(),
                     StateId = request.StateId,
                     CityId = request.CityId,
                     PostalCode = request.PostalCode?.Trim(),
-                    RegionalCurrencyCode = request.RegionalCurrencyCode?.Trim().ToUpperInvariant(),
-                    LanguageCode = request.LanguageCode?.Trim().ToLowerInvariant(),
-                    TimeZoneCode = request.TimeZoneCode?.Trim(),
-                    DateFormat = request.DateFormat?.Trim(),
-                    TimeFormat = request.TimeFormat?.Trim(),
-                    NumberFormat = request.NumberFormat?.Trim(),
+                    RegionalCurrencyCode = (request.RegionalCurrencyCode ?? platformRegional.DefaultCurrencyCode)?.Trim().ToUpperInvariant(),
+                    LanguageCode = (request.LanguageCode ?? platformRegional.DefaultLanguageCode)?.Trim().ToLowerInvariant(),
+                    TimeZoneCode = (request.TimeZoneCode ?? platformRegional.DefaultTimeZoneCode)?.Trim(),
+                    DateFormat = (request.DateFormat ?? platformRegional.DateFormat)?.Trim(),
+                    TimeFormat = (request.TimeFormat ?? platformRegional.TimeFormat)?.Trim(),
+                    NumberFormat = (request.NumberFormat ?? platformRegional.NumberFormat)?.Trim(),
                      Status = request.Status,
                      CreatedBy = currentUser,
                      ModifiedBy = currentUser
@@ -202,6 +237,9 @@ public class TenantService : ITenantService
                 CompanyCode = companyCode,
                 CompanyName = companyName,
                 CompanyEmail = adminEmail,
+                BusinessTypeName = businessTypeName,
+                IndustryTypeName = industryTypeName,
+                BusinessCategoryName = businessCategoryName,
                 CurrencyCode = plan.CurrencyCode,
                 AdminUsername = adminUsername,
                 AdminPasswordHash = adminPasswordHash,
@@ -283,12 +321,38 @@ public class TenantService : ITenantService
         var tenant = await _tenantRepository.GetByIdAsync(tenantId)
             ?? throw new NotFoundException($"Tenant '{tenantId}' was not found.");
 
+        // A tenant's subscription belongs to that tenant and must not remain
+        // active/visible after the tenant is deleted. Capture the active
+        // records for matching audit entries, then soft-delete both records
+        // in one platform-database transaction.
+        var subscriptions = (await _subscriptionRepository.GetByTenantIdAsync(tenantId)).ToList();
+
         if (dropDatabase && !string.IsNullOrWhiteSpace(tenant.DatabaseName))
         {
             await _provisioningService.DropDatabaseAsync(tenant.DatabaseName);
         }
 
-        await _tenantRepository.SoftDeleteAsync(tenantId, currentUser);
+        using (var platform = _factory.CreatePlatformConnection())
+        {
+            platform.Open();
+            using var transaction = platform.BeginTransaction();
+            try
+            {
+                foreach (var subscription in subscriptions)
+                    await _subscriptionRepository.SoftDeleteAsync(subscription.SubscriptionId, currentUser, platform, transaction);
+
+                await _tenantRepository.SoftDeleteAsync(tenantId, currentUser, platform, transaction);
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        foreach (var subscription in subscriptions)
+            await _auditService.WriteAsync("Subscription", subscription.SubscriptionId.ToString(), "Delete", currentUser, tenantId);
         await _auditService.WriteAsync("Tenant", tenantId.ToString(), "Delete", currentUser, tenantId);
         return true;
     }
